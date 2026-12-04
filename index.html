@@ -32,6 +32,7 @@
             display: block;
             width: 100vw;
             height: 100vh;
+            outline: none;
         }
 
         /* Subtle arcade vignette overlay */
@@ -186,7 +187,7 @@
 </head>
 
 <body>
-    <canvas id="gameCanvas"></canvas>
+    <canvas id="gameCanvas" tabindex="0"></canvas>
     <div id="vignette"></div>
 
     <!-- Floating inputs positioned dynamically over the Canvas Lobby -->
@@ -1740,6 +1741,10 @@
             // Mouse / Pointer Click Handling
             canvas.addEventListener('pointerdown', (e) => {
                 sfx.init();
+                if (document.activeElement && document.activeElement !== canvas) {
+                    document.activeElement.blur();
+                }
+                canvas.focus();
                 const rect = canvas.getBoundingClientRect();
                 const mx = e.clientX - rect.left;
                 const my = e.clientY - rect.top;
@@ -1801,18 +1806,30 @@
             }
 
             btnTrainMenu.addEventListener('click', () => {
+                btnTrainMenu.blur();
+                canvas.focus();
                 if (gameState === 'BATTLE' && settings.mode === 'TRAINING') {
                     trainingState.menuOpen = !trainingState.menuOpen;
                     sfx.sfxMenuSelect();
                 }
             });
 
-            btnMusic.addEventListener('click', toggleMusic);
+            btnMusic.addEventListener('click', () => {
+                btnMusic.blur();
+                canvas.focus();
+                toggleMusic();
+            });
             btnSfx.addEventListener('click', () => {
+                btnSfx.blur();
+                canvas.focus();
                 sfx.sfxOn = !sfx.sfxOn;
                 btnSfx.textContent = sfx.sfxOn ? '🔊 SFX: ON' : '🔇 SFX: OFF';
             });
-            btnPause.addEventListener('click', togglePause);
+            btnPause.addEventListener('click', () => {
+                btnPause.blur();
+                canvas.focus();
+                togglePause();
+            });
 
             function getPlayerInput(playerIndex) {
                 if (playerIndex === 0) {
@@ -1859,28 +1876,36 @@
                         return snap;
                     }
 
-                    const left = !!keys['ArrowLeft'];
-                    const right = !!keys['ArrowRight'];
-                    const up = !!keys['ArrowUp'];
-                    const down = !!keys['ArrowDown'];
+                    // If this client is the Online 2P Guest on their own device, allow both WASD+JKL and Arrows+,./
+                    const isOnlineGuest = lobbyState.type === 'ONLINE' && lobbyState.role === 'GUEST';
 
-                    const jumpJust = !!justPressed['ArrowUp'];
-                    const downJust = !!justPressed['ArrowDown'];
-                    const leftJust = !!justPressed['ArrowLeft'];
-                    const rightJust = !!justPressed['ArrowRight'];
+                    const left = !!(keys['ArrowLeft'] || (isOnlineGuest && (keys['KeyA'] || touchState.left)));
+                    const right = !!(keys['ArrowRight'] || (isOnlineGuest && (keys['KeyD'] || touchState.right)));
+                    const up = !!(keys['ArrowUp'] || (isOnlineGuest && (keys['KeyW'] || touchState.up)));
+                    const down = !!(keys['ArrowDown'] || (isOnlineGuest && (keys['KeyS'] || touchState.down)));
 
-                    const atk = !!(keys['Numpad1'] || keys['Comma'] || keys['KeyZ']);
-                    const atkJust = !!(justPressed['Numpad1'] || justPressed['Comma'] || justPressed['KeyZ']);
+                    const jumpJust = !!(justPressed['ArrowUp'] || (isOnlineGuest && (justPressed['KeyW'] || justPressed['Space'] || touchJust.up)));
+                    const downJust = !!(justPressed['ArrowDown'] || (isOnlineGuest && (justPressed['KeyS'] || touchJust.down)));
+                    const leftJust = !!(justPressed['ArrowLeft'] || (isOnlineGuest && (justPressed['KeyA'] || touchJust.left)));
+                    const rightJust = !!(justPressed['ArrowRight'] || (isOnlineGuest && (justPressed['KeyD'] || touchJust.right)));
 
-                    const spc = !!(keys['Numpad2'] || keys['Period'] || keys['KeyX']);
-                    const spcJust = !!(justPressed['Numpad2'] || justPressed['Period'] || justPressed['KeyX']);
+                    const atk = !!(keys['Numpad1'] || keys['Comma'] || keys['KeyM'] || (isOnlineGuest && (keys['KeyJ'] || keys['KeyZ'] || touchState.atk)));
+                    const atkJust = !!(justPressed['Numpad1'] || justPressed['Comma'] || justPressed['KeyM'] || (isOnlineGuest && (justPressed['KeyJ'] || justPressed['KeyZ'] || touchJust.atk)));
 
-                    const shd = !!(keys['Numpad3'] || keys['Slash'] || keys['ShiftRight'] || keys['KeyC']);
-                    const shdJust = !!(justPressed['Numpad3'] || justPressed['Slash'] || justPressed['ShiftRight'] || justPressed['KeyC']);
+                    const spc = !!(keys['Numpad2'] || keys['Period'] || keys['KeyN'] || (isOnlineGuest && (keys['KeyK'] || keys['KeyX'] || touchState.spc)));
+                    const spcJust = !!(justPressed['Numpad2'] || justPressed['Period'] || justPressed['KeyN'] || (isOnlineGuest && (justPressed['KeyK'] || justPressed['KeyX'] || touchJust.spc)));
 
-                    const ultJust = !!(justPressed['Numpad0'] || justPressed['Enter'] || justPressed['KeyV']);
+                    const shd = !!(keys['Numpad3'] || keys['Slash'] || keys['ShiftRight'] || keys['KeyB'] || (isOnlineGuest && (keys['KeyL'] || keys['ShiftLeft'] || keys['KeyC'] || touchState.shd)));
+                    const shdJust = !!(justPressed['Numpad3'] || justPressed['Slash'] || justPressed['ShiftRight'] || justPressed['KeyB'] || (isOnlineGuest && (justPressed['KeyL'] || justPressed['ShiftLeft'] || justPressed['KeyC'] || touchJust.shd)));
 
-                    const dashTap = (doubleTapActive['ArrowLeft'] || doubleTapActive['ArrowRight']) ? 1 : 0;
+                    const ultJust = !!(justPressed['Numpad0'] || justPressed['Enter'] || justPressed['ControlRight'] || justPressed['KeyH'] || (isOnlineGuest && (justPressed['KeyU'] || justPressed['KeyI'] || justPressed['KeyV'] || touchJust.ult)));
+
+                    const dashTap = (doubleTapActive['ArrowLeft'] || doubleTapActive['ArrowRight'] ||
+                        (isOnlineGuest && (doubleTapActive['KeyA'] || doubleTapActive['KeyD']))) ? 1 : 0;
+
+                    if (isOnlineGuest) {
+                        for (const k in touchJust) touchJust[k] = false;
+                    }
 
                     return { left, right, up, down, leftJust, rightJust, jumpJust, downJust, atk, atkJust, spc, spcJust, shd, shdJust, ultJust, dashTap };
                 }
@@ -3840,6 +3865,22 @@
             // 8. MATCH LIFECYCLE, ITEMS & BLAST ZONE CHECKS
             // ==========================================================================
             function startMatch(fromRemote = false) {
+                syncLobbyHtmlInputs(false);
+                if (document.activeElement && document.activeElement !== canvas) {
+                    document.activeElement.blur();
+                }
+                canvas.focus();
+
+                // Reset Online P2P input buffers so rematches never inherit stuck keys
+                lobbyState.lastGuestSeq = 0;
+                lobbyState.guestInputSeq = 0;
+                Object.assign(lobbyState.remoteGuestInput, {
+                    left: false, right: false, up: false, down: false,
+                    leftJust: false, rightJust: false, jumpJust: false, downJust: false,
+                    atk: false, atkJust: false, spc: false, spcJust: false,
+                    shd: false, shdJust: false, ultJust: false, dashTap: 0
+                });
+
                 if (!fromRemote && lobbyState.type === 'ONLINE' && lobbyState.role === 'HOST') {
                     pushLobbyUpdate({ status: 'BATTLE' });
                 }
@@ -5789,11 +5830,14 @@
                 if (lobbyState.p2EmoteTimer > 0) lobbyState.p2EmoteTimer--;
 
                 // Keyboard shortcuts in Local 2P Lobby
-                if (lobbyState.type === 'LOCAL') {
+                if (lobbyState.type === 'LOCAL' && !isTypingInInput()) {
                     if (justPressed['KeyA']) settings.p1FighterIdx = (settings.p1FighterIdx - 1 + FIGHTERS.length) % FIGHTERS.length;
                     if (justPressed['KeyD']) settings.p1FighterIdx = (settings.p1FighterIdx + 1) % FIGHTERS.length;
+                    if (justPressed['KeyJ'] || justPressed['Space']) lobbyState.p1Ready = !lobbyState.p1Ready;
+
                     if (justPressed['ArrowLeft']) settings.p2FighterIdx = (settings.p2FighterIdx - 1 + FIGHTERS.length) % FIGHTERS.length;
                     if (justPressed['ArrowRight']) settings.p2FighterIdx = (settings.p2FighterIdx + 1) % FIGHTERS.length;
+                    if (justPressed['Comma'] || justPressed['Numpad1'] || justPressed['KeyM']) lobbyState.p2Ready = !lobbyState.p2Ready;
                 }
 
                 // Header
@@ -5948,9 +5992,9 @@
                 ctx.stroke();
 
                 ctx.fillStyle = '#ef4444';
-                ctx.font = '700 14px "Chakra Petch", sans-serif';
+                ctx.font = '700 13px "Chakra Petch", sans-serif';
                 ctx.textAlign = 'left';
-                ctx.fillText(lobbyState.type === 'ONLINE' ? 'PLAYER 1 (HOST)' : 'PLAYER 1 (WASD + J/K/L)', leftX + 16, panelTopY + 24);
+                ctx.fillText(lobbyState.type === 'ONLINE' ? 'PLAYER 1 (HOST • WASD + J/K/L/U)' : 'PLAYER 1 (WASD + J/K/L/U)', leftX + 16, panelTopY + 24);
                 ctx.restore();
 
                 const p1NameBox = { x: leftX + 16, y: panelTopY + 34, w: slotW - 32, h: 30 };
@@ -6023,34 +6067,34 @@
                 ctx.stroke();
 
                 ctx.fillStyle = '#3b82f6';
-                ctx.font = '700 14px "Chakra Petch", sans-serif';
+                ctx.font = '700 13px "Chakra Petch", sans-serif';
                 ctx.textAlign = 'left';
-                ctx.fillText(lobbyState.type === 'ONLINE' ? 'PLAYER 2 (GUEST)' : 'PLAYER 2 (ARROWS + NUM1/2/3)', rightX + 16, panelTopY + 24);
+                ctx.fillText(
+                    lobbyState.type === 'ONLINE'
+                        ? 'PLAYER 2 (GUEST • WASD/JKL OR ARROWS)'
+                        : 'PLAYER 2 (ARROWS + , / . / / + ENTER)',
+                    rightX + 16, panelTopY + 24
+                );
                 ctx.restore();
 
                 const p2NameBox = { x: rightX + 16, y: panelTopY + 34, w: slotW - 32, h: 30 };
 
-                if (!lobbyState.p2Joined && lobbyState.type === 'ONLINE') {
+                if (!lobbyState.p2Joined) {
                     ctx.save();
                     ctx.textAlign = 'center';
-                    ctx.font = '700 18px "Black Ops One", sans-serif';
+                    ctx.font = '700 18px "Chakra Petch", sans-serif';
                     ctx.fillStyle = '#94a3b8';
-                    ctx.fillText('WAITING FOR PLAYER 2...', rightX + slotW * 0.5, panelTopY + 145);
+                    ctx.fillText('WAITING FOR PLAYER 2...', rightX + slotW * 0.5, panelTopY + slotH * 0.5);
                     ctx.font = '600 13px "Chakra Petch", sans-serif';
                     ctx.fillStyle = '#38bdf8';
-                    ctx.fillText(
-                        lobbyState.roomCode
-                            ? `Share Code "${lobbyState.roomCode}" so P2 can join!`
-                            : 'Create a Room above to invite Player 2',
-                        rightX + slotW * 0.5, panelTopY + 172
-                    );
+                    ctx.fillText('Share your 4-letter Room Code above!', rightX + slotW * 0.5, panelTopY + slotH * 0.5 + 26);
                     ctx.restore();
                 } else {
-                    drawMiniFighterPortrait(p2Def, rightX + slotW * 0.5, panelTopY + 148, 1.15, t + 14);
+                    drawMiniFighterPortrait(p2Def, rightX + slotW * 0.5, panelTopY + 148, 1.15, t + 15);
 
                     if (lobbyState.p2EmoteTimer > 0 && lobbyState.p2Emote) {
                         ctx.save();
-                        ctx.fillStyle = '#38bdf8';
+                        ctx.fillStyle = '#facc15';
                         ctx.font = '700 13px "Chakra Petch", sans-serif';
                         ctx.textAlign = 'center';
                         ctx.fillText(`"${lobbyState.p2Emote}"`, rightX + slotW * 0.5, panelTopY + 82);
@@ -6102,61 +6146,64 @@
                     );
                 }
 
-                // Bottom Match Rules & Launch Bar
-                const botY = H - 102;
-                const canChangeRules = lobbyState.type === 'LOCAL' || isHost;
+                // Match Rules & Stage Bar
+                const ruleY = panelTopY + slotH + 10;
+                const ruleW = (totalW - 24) / 3;
 
-                drawButton(leftX, botY, 210, 34, `STAGE: ${STAGES[settings.stageIdx].name}`, '#0f172a', '#38bdf8', () => {
-                    if (!canChangeRules) return;
+                drawButton(leftX, ruleY, ruleW, 34, `ARENA: ${STAGES[settings.stageIdx].name}`, '#0f172a', '#38bdf8', () => {
+                    if (!canEditP1) return;
                     settings.stageIdx = (settings.stageIdx + 1) % STAGES.length;
                     pushLobbyUpdate({});
                 }, 12);
 
-                drawButton(leftX + 220, botY, 130, 34, `STOCKS: ${settings.stocks}`, '#0f172a', '#facc15', () => {
-                    if (!canChangeRules) return;
-                    settings.stocks = settings.stocks >= 5 ? 1 : settings.stocks + 1;
+                drawButton(leftX + ruleW + 12, ruleY, ruleW, 34, `STOCKS: ${settings.stocks}`, '#0f172a', '#facc15', () => {
+                    if (!canEditP1) return;
+                    settings.stocks = (settings.stocks % 5) + 1;
                     pushLobbyUpdate({});
                 }, 12);
 
-                drawButton(leftX + 360, botY, 130, 34, `ITEMS: ${settings.itemsOn ? 'ON' : 'OFF'}`, '#0f172a', '#10b981', () => {
-                    if (!canChangeRules) return;
+                drawButton(leftX + (ruleW + 12) * 2, ruleY, ruleW, 34, `ITEMS: ${settings.itemsOn ? 'ON' : 'OFF'}`, '#0f172a', '#10b981', () => {
+                    if (!canEditP1) return;
                     settings.itemsOn = !settings.itemsOn;
                     pushLobbyUpdate({});
                 }, 12);
 
-                drawButton(leftX, H - 56, 140, 40, '◀ BACK', '#334155', '#94a3b8', () => {
+                // Bottom Lobby Navigation & Start Button
+                const isGuestOnline = lobbyState.type === 'ONLINE' && lobbyState.role === 'GUEST';
+                const bothReady = lobbyState.p2Joined && lobbyState.p1Ready && lobbyState.p2Ready;
+
+                drawButton(leftX, H - 52, 160, 40, '◀ TITLE MENU', '#334155', '#94a3b8', () => {
                     if (lobbyState.type === 'ONLINE') cleanupOnlineRoom();
                     syncLobbyHtmlInputs(false);
                     gameState = 'TITLE';
                 }, 14);
 
-                const bothReady = lobbyState.p2Joined && lobbyState.p1Ready && lobbyState.p2Ready;
-                const launchLabel = !lobbyState.p2Joined
-                    ? 'WAITING FOR PLAYER 2...'
-                    : (!bothReady
-                        ? 'WAITING FOR BOTH PLAYERS READY...'
-                        : (isHost || lobbyState.type === 'LOCAL' ? '⚔ START 2P BATTLE!' : 'READY — WAITING FOR HOST START...'));
+                const startLabel = isGuestOnline
+                    ? (bothReady ? 'WAITING FOR HOST TO START...' : 'READY UP TO BEGIN!')
+                    : (bothReady ? '⚔ START 2P BATTLE!' : 'BOTH PLAYERS MUST READY UP');
 
                 drawButton(
-                    leftX + 156, H - 56, totalW - 156, 40,
-                    launchLabel,
-                    bothReady ? '#16a34a' : '#1e293b',
+                    leftX + 176, H - 52, totalW - 176, 40,
+                    startLabel,
+                    bothReady && !isGuestOnline ? '#16a34a' : '#1e293b',
                     bothReady ? '#facc15' : '#475569',
                     () => {
+                        if (isGuestOnline) {
+                            showToast('Host starts the match once both players are ready!');
+                            return;
+                        }
+                        if (!lobbyState.p2Joined) {
+                            showToast('Waiting for Player 2 to join!');
+                            return;
+                        }
                         if (!bothReady) {
-                            showToast('Both P1 and P2 must click READY first!');
+                            showToast('Both Player 1 and Player 2 must click Ready!');
                             return;
                         }
-                        if (lobbyState.type === 'ONLINE' && !isHost) {
-                            showToast('Waiting for Host (P1) to launch!');
-                            return;
-                        }
-                        syncLobbyHtmlInputs(false);
                         startMatch();
-                    }, 15
+                    }, 16
                 );
 
-                // Sync DOM inputs cleanly
                 syncLobbyHtmlInputs(true, {
                     p1NameX: p1NameBox.x,
                     p1NameY: p1NameBox.y,
@@ -6171,6 +6218,11 @@
                     roomCodeW: roomCodeBox.w,
                     roomCodeH: roomCodeBox.h
                 });
+
+                if (bothReady && !isGuestOnline && (justPressed['Enter'] || justPressed['Space'])) {
+                    sfx.sfxMenuSelect();
+                    startMatch();
+                }
             }
 
             function renderCharSelect(t) {
@@ -6186,59 +6238,60 @@
                     sfx.sfxMenuMove();
                 }
 
-                // Header
                 ctx.save();
                 ctx.textAlign = 'center';
                 ctx.font = '700 32px "Black Ops One", sans-serif';
                 ctx.fillStyle = '#ffffff';
-                ctx.fillText('CHOOSE YOUR FIGHTER', W * 0.5, 44);
+                ctx.fillText('SELECT YOUR FIGHTER', W * 0.5, 46);
                 ctx.restore();
 
-                // Top Match Rules Bar
-                const topBarY = 58;
-                drawButton(W * 0.5 - 320, topBarY, 145, 32, `STOCKS: ${settings.stocks}`, '#0f172a', '#38bdf8', () => {
-                    settings.stocks = settings.stocks >= 5 ? 1 : settings.stocks + 1;
-                }, 13);
+                // Top Rules / Opponent Bar
+                const barW = Math.min(720, W - 40);
+                const barX = W * 0.5 - barW * 0.5;
+                const pillW = (barW - 24) / 3;
 
-                drawButton(W * 0.5 - 165, topBarY, 145, 32, `ITEMS: ${settings.itemsOn ? 'ON' : 'OFF'}`, '#0f172a', '#10b981', () => {
-                    settings.itemsOn = !settings.itemsOn;
-                }, 13);
-
-                drawButton(W * 0.5 - 10, topBarY, 165, 32, `OPP: ${FIGHTERS[settings.p2FighterIdx].name}`, '#0f172a', '#f43f5e', () => {
+                drawButton(barX, 62, pillW, 32, `OPPONENT: ${FIGHTERS[settings.p2FighterIdx].name} ↻`, '#0f172a', '#3b82f6', () => {
                     settings.p2FighterIdx = (settings.p2FighterIdx + 1) % FIGHTERS.length;
-                }, 13);
+                }, 12);
 
-                if (settings.mode === '1P') {
-                    drawButton(W * 0.5 + 165, topBarY, 155, 32, `CPU LVL: ${settings.cpuLevel}`, '#0f172a', '#facc15', () => {
-                        settings.cpuLevel = settings.cpuLevel >= 9 ? 1 : settings.cpuLevel + 1;
-                    }, 13);
+                if (settings.mode === 'TRAINING') {
+                    drawButton(barX + pillW + 12, 62, pillW, 32, 'MODE: TRAINING ARENA', '#0f172a', '#10b981', () => {
+                        showToast('Infinite Stocks & Hitbox Visualizer Active');
+                    }, 12);
                 } else {
-                    drawButton(W * 0.5 + 165, topBarY, 155, 32, 'MODE: TRAINING', '#0f172a', '#a855f7', () => { }, 13);
+                    drawButton(barX + pillW + 12, 62, pillW, 32, `STOCKS: ${settings.stocks} • CPU LV.${settings.cpuLevel}`, '#0f172a', '#facc15', () => {
+                        settings.cpuLevel = (settings.cpuLevel % 9) + 1;
+                    }, 12);
                 }
 
-                // 8 Fighter Cards (4x2 Grid so every fighter has generous portrait & stat bars)
+                drawButton(barX + (pillW + 12) * 2, 62, pillW, 32, `ITEMS: ${settings.itemsOn ? 'ON' : 'OFF'}`, '#0f172a', '#a855f7', () => {
+                    settings.itemsOn = !settings.itemsOn;
+                }, 12);
+
+                // 4x2 Fighter Grid
                 const cols = 4;
-                const rows = 2;
-                const cardGap = 12;
-                const cardW = Math.min(220, (W - 48 - cardGap * (cols - 1)) / cols);
-                const gridTopY = 100;
-                const gridBottomLimit = H - 108;
-                const cardH = Math.max(176, Math.min(225, (gridBottomLimit - gridTopY - cardGap) / rows));
-                const gridW = cardW * cols + cardGap * (cols - 1);
+                const rows = Math.ceil(FIGHTERS.length / cols);
+                const gapX = 16;
+                const gapY = 14;
+                const gridW = Math.min(920, W - 40);
+                const cardW = (gridW - gapX * (cols - 1)) / cols;
+                const topOffset = 108;
+                const bottomMargin = 68;
+                const cardH = Math.min(210, (H - topOffset - bottomMargin - gapY * (rows - 1)) / rows);
                 const startX = W * 0.5 - gridW * 0.5;
 
                 FIGHTERS.forEach((fDef, idx) => {
                     const col = idx % cols;
                     const row = Math.floor(idx / cols);
-                    const cx = startX + col * (cardW + cardGap);
-                    const cy = gridTopY + row * (cardH + cardGap);
+                    const cx = startX + col * (cardW + gapX);
+                    const cy = topOffset + row * (cardH + gapY);
                     const isP1 = settings.p1FighterIdx === idx;
                     const isP2 = settings.p2FighterIdx === idx;
 
                     ctx.save();
-                    ctx.fillStyle = isP1 ? 'rgba(30, 41, 59, 0.96)' : 'rgba(15, 23, 42, 0.88)';
-                    ctx.strokeStyle = isP1 ? '#facc15' : (isP2 ? '#3b82f6' : 'rgba(255,255,255,0.2)');
-                    ctx.lineWidth = isP1 ? 4 : 2;
+                    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+                    ctx.strokeStyle = isP1 ? '#ef4444' : (isP2 ? '#3b82f6' : 'rgba(255,255,255,0.2)');
+                    ctx.lineWidth = (isP1 || isP2) ? 3.5 : 2;
                     ctx.beginPath();
                     ctx.roundRect(cx, cy, cardW, cardH, 12);
                     ctx.fill();
@@ -6254,40 +6307,40 @@
                     }
                     if (isP2) {
                         ctx.fillStyle = '#3b82f6';
-                        ctx.fillRect(cx + cardW - 50, cy + 8, 40, 18);
+                        ctx.fillRect(cx + cardW - 52, cy + 8, 42, 18);
                         ctx.fillStyle = '#fff';
                         ctx.font = '700 11px "Chakra Petch", sans-serif';
                         ctx.textAlign = 'center';
-                        ctx.fillText(settings.mode === '1P' ? 'CPU' : 'DUMMY', cx + cardW - 30, cy + 21);
+                        ctx.fillText(settings.mode === '2P' ? 'P2' : 'CPU', cx + cardW - 31, cy + 21);
                     }
 
-                    const portraitY = cy + cardH * 0.50;
-                    const portraitScale = cardH < 195 ? 0.88 : 1.02;
-                    drawMiniFighterPortrait(fDef, cx + cardW * 0.5, portraitY, portraitScale, t + idx * 10);
+                    // Mini Fighter Portrait
+                    drawMiniFighterPortrait(fDef, cx + cardW * 0.5, cy + cardH * 0.44, 0.86, t + idx * 10);
 
                     ctx.textAlign = 'center';
                     ctx.font = '700 16px "Black Ops One", sans-serif';
                     ctx.fillStyle = '#ffffff';
-                    ctx.fillText(fDef.name, cx + cardW * 0.5, portraitY + 18);
+                    ctx.fillText(fDef.name, cx + cardW * 0.5, cy + cardH * 0.55);
 
-                    ctx.font = '600 11px "Chakra Petch", sans-serif';
+                    ctx.font = '600 10px "Chakra Petch", sans-serif';
                     ctx.fillStyle = fDef.accent;
-                    ctx.fillText(fDef.title, cx + cardW * 0.5, portraitY + 32);
+                    ctx.fillText(fDef.title, cx + cardW * 0.5, cy + cardH * 0.63, cardW - 14);
 
+                    // Stat Bars
                     const statKeys = ['Speed', 'Power', 'Weight', 'Recovery'];
                     statKeys.forEach((sk, sIdx) => {
-                        const sy = portraitY + 44 + sIdx * 11;
+                        const sy = cy + cardH * 0.69 + sIdx * 13;
                         ctx.textAlign = 'left';
-                        ctx.font = '600 9.5px "Chakra Petch", sans-serif';
+                        ctx.font = '600 10px "Chakra Petch", sans-serif';
                         ctx.fillStyle = '#94a3b8';
-                        ctx.fillText(sk, cx + 12, sy);
+                        ctx.fillText(sk.slice(0, 3).toUpperCase(), cx + 12, sy);
 
-                        const barX = cx + 62;
-                        const barW = cardW - 74;
+                        const barX = cx + 44;
+                        const barW = cardW - 56;
                         ctx.fillStyle = 'rgba(255,255,255,0.12)';
-                        ctx.fillRect(barX, sy - 6, barW, 5);
+                        ctx.fillRect(barX, sy - 7, barW, 6);
                         ctx.fillStyle = fDef.color;
-                        ctx.fillRect(barX, sy - 6, barW * (fDef.stats[sk] / 10), 5);
+                        ctx.fillRect(barX, sy - 7, barW * (fDef.stats[sk] / 10), 6);
                     });
 
                     ctx.restore();
@@ -6295,22 +6348,14 @@
                     clickableRegions.push({
                         x: cx, y: cy, w: cardW, h: cardH,
                         onClick: () => {
-                            settings.p1FighterIdx = idx;
+                            if (settings.p1FighterIdx === idx) {
+                                settings.p2FighterIdx = (idx + 1) % FIGHTERS.length;
+                            } else {
+                                settings.p1FighterIdx = idx;
+                            }
                         }
                     });
                 });
-
-                // Selected Fighter Moveset Summary Bar
-                const sel = FIGHTERS[settings.p1FighterIdx];
-                ctx.save();
-                ctx.textAlign = 'center';
-                ctx.font = '700 12px "Chakra Petch", sans-serif';
-                ctx.fillStyle = '#cbd5e1';
-                ctx.fillText(
-                    `SPECIALS: [K] ${sel.neutralSpecName}  •  [◄/►+K] ${sel.sideSpecName}  •  [▲+K] ${sel.upSpecName}  •  [▼+K] ${sel.downSpecName}  •  [U] ${sel.finalSmashName}`,
-                    W * 0.5, H - 72
-                );
-                ctx.restore();
 
                 drawButton(W * 0.5 - 230, H - 54, 150, 40, '◀ BACK', '#334155', '#94a3b8', () => {
                     gameState = 'TITLE';
