@@ -5,6 +5,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>SUPER SMASH ARENA: ULTIMATE</title>
+    <!-- PeerJS for serverless WebRTC P2P multiplayer on GitHub Pages -->
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Chakra+Petch:ital,wght@0,600;0,700;1,700&display=swap');
 
@@ -276,47 +278,25 @@
             resizeCanvas();
 
             // ==========================================================================
-            // 0. ONLINE 2-PLAYER ROOM ENGINE (DYNAMICALLY LOADED WHEN CLOUD CONFIG EXISTS)
+            // 0. ONLINE 2-PLAYER P2P ENGINE (PEERJS WEBRTC + CANVAS TAB P2P FALLBACK)
             // ==========================================================================
-            let fbApp = null;
-            let fbAuth = null;
-            let fbDb = null;
-            let fbUser = null;
-            let fbReady = false;
-            let fbFirestore = null;
-            const appId = window['__app_id'] || 'super-smash-arena-ultimate';
+            const PEER_PREFIX = 'ssau-ghpages-2p-';
 
-            async function initFirebase() {
+            function isCanvasSandbox() {
                 try {
-                    const rawCfg = window['__firebase_config'];
-                    if (!rawCfg) return;
-                    const config = typeof rawCfg === 'string' ? JSON.parse(rawCfg) : rawCfg;
-                    const appMod = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js');
-                    const authMod = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js');
-                    fbFirestore = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
-
-                    fbApp = appMod.initializeApp(config);
-                    fbAuth = authMod.getAuth(fbApp);
-                    fbDb = fbFirestore.getFirestore(fbApp);
-
-                    const rawToken = window['__initial_auth_token'];
-                    if (rawToken) {
-                        const cred = await authMod.signInWithCustomToken(fbAuth, rawToken);
-                        fbUser = cred.user;
-                    } else {
-                        const cred = await authMod.signInAnonymously(fbAuth);
-                        fbUser = cred.user;
-                    }
-                    fbReady = !!fbUser;
-                } catch (err) {
-                    console.warn('Online multiplayer fallback to Local 2P:', err);
-                    fbReady = false;
+                    if (window.self !== window.top) return true;
+                } catch (_) {
+                    return true;
                 }
+                const proto = window.location.protocol;
+                if (proto === 'blob:' || proto === 'data:' || proto === 'about:') return true;
+                if (typeof window.Peer === 'undefined' || typeof window.WebSocket === 'undefined') return true;
+                return false;
             }
-            initFirebase();
 
             const lobbyState = {
                 type: 'LOCAL', // 'LOCAL' | 'ONLINE'
+                transport: 'PEERJS', // 'PEERJS' | 'BROADCAST'
                 role: 'HOST',  // 'HOST' (P1) | 'GUEST' (P2)
                 roomCode: '',
                 roomStatus: 'IDLE', // 'IDLE' | 'CONNECTING' | 'ACTIVE' | 'ERROR'
@@ -326,12 +306,20 @@
                 p1Ready: false,
                 p2Ready: false,
                 p2Joined: true,
+                p2ClientId: '',
                 p1Emote: '',
                 p1EmoteTimer: 0,
                 p2Emote: '',
                 p2EmoteTimer: 0,
-                unsubRoom: null,
+                peer: null,
+                conn: null,
+                bc: null,
+                connectTimeout: null,
                 syncTick: 0,
+                pendingGuestPulses: {
+                    leftJust: false, rightJust: false, jumpJust: false, downJust: false,
+                    atkJust: false, spcJust: false, shdJust: false, ultJust: false, dashTap: 0
+                },
                 remoteGuestInput: {
                     left: false, right: false, up: false, down: false,
                     leftJust: false, rightJust: false, jumpJust: false, downJust: false,
@@ -352,187 +340,495 @@
             }
 
             function cleanupOnlineRoom() {
-                if (lobbyState.unsubRoom) {
-                    lobbyState.unsubRoom();
-                    lobbyState.unsubRoom = null;
+                if (lobbyState.connectTimeout) {
+                    clearTimeout(lobbyState.connectTimeout);
+                    lobbyState.connectTimeout = null;
+                }
+                if (lobbyState.conn) {
+                    try { lobbyState.conn.close(); } catch (_) { }
+                    lobbyState.conn = null;
+                }
+                if (lobbyState.peer) {
+                    try { lobbyState.peer.destroy(); } catch (_) { }
+                    lobbyState.peer = null;
+                }
+                if (lobbyState.bc) {
+                    try { lobbyState.bc.close(); } catch (_) { }
+                    lobbyState.bc = null;
                 }
                 lobbyState.roomCode = '';
                 lobbyState.roomStatus = 'IDLE';
                 lobbyState.statusMsg = '';
+                lobbyState.p2ClientId = '';
             }
 
-            async function createOnlineRoom() {
-                if (!fbReady || !fbDb || !fbUser || !fbFirestore) {
-                    lobbyState.roomStatus = 'ERROR';
-                    lobbyState.statusMsg = 'Cloud service unavailable — use Local 2P Lobby!';
-                    showToast('Online rooms unavailable in offline preview');
+            function sendPeerPacket(payload) {
+                if (lobbyState.transport === 'BROADCAST' && lobbyState.bc) {
+                    try {
+                        lobbyState.bc.postMessage({
+                            roomCode: lobbyState.roomCode,
+                            senderRole: lobbyState.role,
+                            payload
+                        });
+                    } catch (err) {
+                        console.warn('BroadcastChannel send error:', err);
+                    }
                     return;
                 }
-                cleanupOnlineRoom();
-                lobbyState.roomStatus = 'CONNECTING';
-                lobbyState.statusMsg = 'Creating room...';
-                const code = generateRoomCode();
-                const roomRef = fbFirestore.doc(fbDb, 'artifacts', appId, 'public', 'data', 'smash_lobbies', code);
 
-                const initialData = {
-                    code,
-                    hostUid: fbUser.uid,
-                    guestUid: '',
-                    status: 'LOBBY',
-                    p1Name: lobbyState.p1Name || 'PLAYER 1',
-                    p2Name: 'WAITING...',
+                if (lobbyState.conn && lobbyState.conn.open) {
+                    try {
+                        lobbyState.conn.send(payload);
+                    } catch (err) {
+                        console.warn('PeerJS send error:', err);
+                    }
+                }
+            }
+
+            function broadcastHostLobbyState(forcedStatus = null) {
+                if (lobbyState.type !== 'ONLINE' || lobbyState.role !== 'HOST' || lobbyState.roomStatus !== 'ACTIVE') return;
+                const status = forcedStatus || (gameState === 'BATTLE' ? 'BATTLE' : (gameState === 'RESULTS' ? 'RESULTS' : 'LOBBY'));
+                sendPeerPacket({
+                    type: 'HOST_LOBBY_SYNC',
+                    status,
+                    p1Name: lobbyState.p1Name,
+                    p2Name: lobbyState.p2Name,
                     p1FighterIdx: settings.p1FighterIdx,
                     p2FighterIdx: settings.p2FighterIdx,
-                    p1Ready: false,
-                    p2Ready: false,
-                    p1Emote: '',
-                    p2Emote: '',
+                    p1Ready: lobbyState.p1Ready,
+                    p2Ready: lobbyState.p2Ready,
+                    p2Joined: lobbyState.p2Joined,
                     stageIdx: settings.stageIdx,
                     stocks: settings.stocks,
                     itemsOn: settings.itemsOn,
-                    battleSnapshot: '',
-                    guestInputJson: '',
-                    guestSeq: 0,
-                    updatedAt: Date.now()
-                };
+                    p1Emote: lobbyState.p1EmoteTimer > 0 ? lobbyState.p1Emote : ''
+                });
+            }
+
+            function handleIncomingPeerData(data) {
+                if (!data || typeof data !== 'object') return;
+
+                if (data.type === 'ROOM_FULL') {
+                    cleanupOnlineRoom();
+                    lobbyState.roomStatus = 'ERROR';
+                    lobbyState.statusMsg = 'Room is already full (2/2 players).';
+                    showToast('Room is full!');
+                    return;
+                }
+
+                if (data.type === 'GUEST_HELLO' && lobbyState.role === 'HOST') {
+                    lobbyState.p2Joined = true;
+                    const incomingName = (data.p2Name || '').trim().toUpperCase();
+                    lobbyState.p2Name = (incomingName && incomingName !== 'WAITING FOR P2...') ? incomingName : 'PLAYER 2';
+                    if (typeof data.p2FighterIdx === 'number') {
+                        settings.p2FighterIdx = data.p2FighterIdx;
+                    }
+                    lobbyState.p2Ready = false;
+                    broadcastHostLobbyState();
+                    return;
+                }
+
+                if (data.type === 'HOST_LOBBY_SYNC' && lobbyState.role === 'GUEST') {
+                    if (typeof data.p1Name === 'string') lobbyState.p1Name = data.p1Name;
+                    if (typeof data.p1FighterIdx === 'number') settings.p1FighterIdx = data.p1FighterIdx;
+                    if (typeof data.p1Ready === 'boolean') lobbyState.p1Ready = data.p1Ready;
+                    if (typeof data.p2Joined === 'boolean') lobbyState.p2Joined = data.p2Joined;
+                    if (typeof data.stageIdx === 'number') settings.stageIdx = data.stageIdx;
+                    if (typeof data.stocks === 'number') settings.stocks = data.stocks;
+                    if (typeof data.itemsOn === 'boolean') settings.itemsOn = data.itemsOn;
+                    if (data.p1Emote) {
+                        lobbyState.p1Emote = data.p1Emote;
+                        lobbyState.p1EmoteTimer = 150;
+                    }
+                    if (data.status === 'BATTLE' && gameState === 'LOBBY') {
+                        syncLobbyHtmlInputs(false);
+                        settings.mode = '2P';
+                        startMatch(true);
+                    } else if (data.status === 'LOBBY' && (gameState === 'BATTLE' || gameState === 'RESULTS')) {
+                        lobbyState.p1Ready = false;
+                        lobbyState.p2Ready = false;
+                        gameState = 'LOBBY';
+                    }
+                    return;
+                }
+
+                if (data.type === 'GUEST_LOBBY_UPDATE' && lobbyState.role === 'HOST') {
+                    if (typeof data.p2Name === 'string') lobbyState.p2Name = data.p2Name.toUpperCase() || 'PLAYER 2';
+                    if (typeof data.p2FighterIdx === 'number') settings.p2FighterIdx = data.p2FighterIdx;
+                    if (typeof data.p2Ready === 'boolean') lobbyState.p2Ready = data.p2Ready;
+                    if (typeof data.p2Emote === 'string' && data.p2Emote) {
+                        lobbyState.p2Emote = data.p2Emote;
+                        lobbyState.p2EmoteTimer = 150;
+                    }
+                    broadcastHostLobbyState();
+                    return;
+                }
+
+                if (data.type === 'START_BATTLE' && lobbyState.role === 'GUEST' && gameState === 'LOBBY') {
+                    syncLobbyHtmlInputs(false);
+                    settings.mode = '2P';
+                    startMatch(true);
+                    return;
+                }
+
+                if (data.type === 'RETURN_LOBBY' && lobbyState.role === 'GUEST') {
+                    lobbyState.p1Ready = false;
+                    lobbyState.p2Ready = false;
+                    gameState = 'LOBBY';
+                    return;
+                }
+
+                if (data.type === 'GUEST_INPUT' && lobbyState.role === 'HOST' && data.input) {
+                    if (!data.seq || data.seq > lobbyState.lastGuestSeq) {
+                        lobbyState.lastGuestSeq = data.seq || lobbyState.lastGuestSeq;
+                        const gi = data.input;
+                        const dst = lobbyState.remoteGuestInput;
+                        dst.left = !!gi.left;
+                        dst.right = !!gi.right;
+                        dst.up = !!gi.up;
+                        dst.down = !!gi.down;
+                        dst.atk = !!gi.atk;
+                        dst.spc = !!gi.spc;
+                        dst.shd = !!gi.shd;
+                        dst.leftJust = dst.leftJust || !!gi.leftJust;
+                        dst.rightJust = dst.rightJust || !!gi.rightJust;
+                        dst.jumpJust = dst.jumpJust || !!gi.jumpJust;
+                        dst.downJust = dst.downJust || !!gi.downJust;
+                        dst.atkJust = dst.atkJust || !!gi.atkJust;
+                        dst.spcJust = dst.spcJust || !!gi.spcJust;
+                        dst.shdJust = dst.shdJust || !!gi.shdJust;
+                        dst.ultJust = dst.ultJust || !!gi.ultJust;
+                        if (gi.dashTap) dst.dashTap = gi.dashTap;
+                    }
+                    return;
+                }
+
+                if (data.type === 'BATTLE_SNAPSHOT' && lobbyState.role === 'GUEST' && data.snap) {
+                    if (gameState === 'LOBBY') {
+                        syncLobbyHtmlInputs(false);
+                        settings.mode = '2P';
+                        startMatch(true);
+                    }
+                    applyHostBattleSnapshot(data.snap);
+                }
+            }
+
+            function createBroadcastHostRoom(code) {
+                if (typeof window.BroadcastChannel === 'undefined') {
+                    lobbyState.roomStatus = 'ERROR';
+                    lobbyState.statusMsg = 'External WebSockets blocked in Canvas — use Local 2P!';
+                    showToast('Use Local 2P Couch Lobby in Canvas');
+                    return;
+                }
 
                 try {
-                    await fbFirestore.setDoc(roomRef, initialData);
+                    const bc = new window.BroadcastChannel('ssau-tab-p2p-' + code);
+                    lobbyState.bc = bc;
+                    lobbyState.transport = 'BROADCAST';
                     lobbyState.role = 'HOST';
                     lobbyState.roomCode = code;
                     lobbyState.roomStatus = 'ACTIVE';
                     lobbyState.p2Joined = false;
+                    lobbyState.p2Name = 'WAITING FOR P2...';
                     lobbyState.p1Ready = false;
                     lobbyState.p2Ready = false;
-                    lobbyState.statusMsg = `Room ${code} live! Share code with Player 2.`;
-                    subscribeToRoom(code);
-                    showToast(`Created Room: ${code}`);
-                } catch (e) {
+                    lobbyState.statusMsg = `Room ${code} active (Tab P2P — open 2nd tab to join!)`;
+                    showToast(`Created Room: ${code} (Multi-Tab P2P)`);
+
+                    bc.onmessage = (ev) => {
+                        const env = ev.data;
+                        if (!env || env.roomCode !== code || env.senderRole === 'HOST') return;
+                        const msg = env.payload;
+                        if (!msg) return;
+
+                        if (msg.type === 'GUEST_HELLO') {
+                            if (lobbyState.p2Joined && lobbyState.p2ClientId && msg.clientId !== lobbyState.p2ClientId) {
+                                bc.postMessage({
+                                    roomCode: code,
+                                    senderRole: 'HOST',
+                                    payload: { type: 'ROOM_FULL' }
+                                });
+                                return;
+                            }
+                            lobbyState.p2ClientId = msg.clientId || 'guest';
+                            lobbyState.p2Joined = true;
+                            lobbyState.p2Ready = false;
+                            lobbyState.statusMsg = `Player 2 connected in Room ${code} (Tab P2P)!`;
+                            showToast('Player 2 joined via Tab P2P!');
+                        }
+                        handleIncomingPeerData(msg);
+                    };
+                } catch (_) {
                     lobbyState.roomStatus = 'ERROR';
-                    lobbyState.statusMsg = 'Failed to create room.';
+                    lobbyState.statusMsg = 'P2P blocked in sandbox — switch to Local 2P Couch Lobby!';
                 }
             }
 
-            async function joinOnlineRoom(rawCode) {
+            function joinBroadcastGuestRoom(code) {
+                if (typeof window.BroadcastChannel === 'undefined') {
+                    lobbyState.roomStatus = 'ERROR';
+                    lobbyState.statusMsg = 'External WebSockets blocked in Canvas — use Local 2P!';
+                    return;
+                }
+
+                try {
+                    const bc = new window.BroadcastChannel('ssau-tab-p2p-' + code);
+                    const clientId = 'g-' + Math.random().toString(36).slice(2, 8);
+                    lobbyState.bc = bc;
+                    lobbyState.transport = 'BROADCAST';
+                    lobbyState.role = 'GUEST';
+                    lobbyState.roomCode = code;
+                    lobbyState.p2ClientId = clientId;
+                    if (!lobbyState.p2Name || lobbyState.p2Name === 'WAITING FOR P2...') {
+                        lobbyState.p2Name = 'PLAYER 2';
+                    }
+
+                    lobbyState.connectTimeout = setTimeout(() => {
+                        if (lobbyState.roomStatus === 'CONNECTING') {
+                            cleanupOnlineRoom();
+                            lobbyState.roomStatus = 'ERROR';
+                            lobbyState.statusMsg = `Room "${code}" not found in open tabs.`;
+                            showToast(`Room "${code}" not found`);
+                        }
+                    }, 2500);
+
+                    bc.onmessage = (ev) => {
+                        const env = ev.data;
+                        if (!env || env.roomCode !== code || env.senderRole === 'GUEST') return;
+                        const msg = env.payload;
+                        if (!msg) return;
+
+                        if (lobbyState.roomStatus === 'CONNECTING' && msg.type === 'HOST_LOBBY_SYNC') {
+                            if (lobbyState.connectTimeout) {
+                                clearTimeout(lobbyState.connectTimeout);
+                                lobbyState.connectTimeout = null;
+                            }
+                            lobbyState.roomStatus = 'ACTIVE';
+                            lobbyState.p2Joined = true;
+                            lobbyState.statusMsg = `Connected to Room ${code} (Tab P2P)!`;
+                            showToast(`Joined Room ${code}!`);
+                        }
+                        handleIncomingPeerData(msg);
+                    };
+
+                    sendPeerPacket({
+                        type: 'GUEST_HELLO',
+                        clientId,
+                        p2Name: lobbyState.p2Name,
+                        p2FighterIdx: settings.p2FighterIdx
+                    });
+                } catch (_) {
+                    lobbyState.roomStatus = 'ERROR';
+                    lobbyState.statusMsg = 'P2P blocked in sandbox — switch to Local 2P Couch Lobby!';
+                }
+            }
+
+            function bindDataConnection(conn, isHost) {
+                conn.on('data', (data) => {
+                    handleIncomingPeerData(data);
+                });
+
+                conn.on('close', () => {
+                    if (isHost) {
+                        lobbyState.conn = null;
+                        lobbyState.p2Joined = false;
+                        lobbyState.p2Ready = false;
+                        lobbyState.p2Name = 'WAITING FOR P2...';
+                        lobbyState.statusMsg = `Room ${lobbyState.roomCode} active — P2 disconnected.`;
+                        showToast('Player 2 disconnected');
+                        if (gameState === 'BATTLE') {
+                            gameState = 'LOBBY';
+                        }
+                    } else {
+                        cleanupOnlineRoom();
+                        lobbyState.p2Joined = false;
+                        lobbyState.roomStatus = 'ERROR';
+                        lobbyState.statusMsg = 'Disconnected from Host.';
+                        showToast('Host closed the room');
+                        if (gameState === 'BATTLE' || gameState === 'RESULTS') {
+                            gameState = 'LOBBY';
+                        }
+                    }
+                });
+
+                conn.on('error', () => {
+                    showToast('PeerJS connection interrupted');
+                });
+            }
+
+            function createOnlineRoom(retryCount = 0) {
+                cleanupOnlineRoom();
+                lobbyState.roomStatus = 'CONNECTING';
+                lobbyState.statusMsg = 'Registering P2P room...';
+                const code = generateRoomCode();
+
+                if (isCanvasSandbox()) {
+                    createBroadcastHostRoom(code);
+                    return;
+                }
+
+                try {
+                    lobbyState.transport = 'PEERJS';
+                    const peer = new window.Peer(PEER_PREFIX + code, {
+                        debug: 0,
+                        config: {
+                            iceServers: [
+                                { urls: 'stun:stun.l.google.com:19302' },
+                                { urls: 'stun:stun1.l.google.com:19302' }
+                            ]
+                        }
+                    });
+                    lobbyState.peer = peer;
+
+                    peer.on('open', () => {
+                        lobbyState.role = 'HOST';
+                        lobbyState.roomCode = code;
+                        lobbyState.roomStatus = 'ACTIVE';
+                        lobbyState.p2Joined = false;
+                        lobbyState.p2Name = 'WAITING FOR P2...';
+                        lobbyState.p1Ready = false;
+                        lobbyState.p2Ready = false;
+                        lobbyState.statusMsg = `Room ${code} live! Share code with Player 2.`;
+                        showToast(`Created PeerJS Room: ${code}`);
+                    });
+
+                    peer.on('connection', (conn) => {
+                        if (lobbyState.conn && lobbyState.conn.open) {
+                            conn.on('open', () => {
+                                conn.send({ type: 'ROOM_FULL' });
+                                setTimeout(() => conn.close(), 200);
+                            });
+                            return;
+                        }
+                        lobbyState.conn = conn;
+                        lobbyState.p2Joined = true;
+                        lobbyState.p2Ready = false;
+                        lobbyState.statusMsg = `Player 2 connected in Room ${code}!`;
+                        bindDataConnection(conn, true);
+
+                        conn.on('open', () => {
+                            showToast('Player 2 joined via PeerJS!');
+                            broadcastHostLobbyState();
+                        });
+                    });
+
+                    peer.on('error', (err) => {
+                        if (err && err.type === 'unavailable-id' && retryCount < 4) {
+                            createOnlineRoom(retryCount + 1);
+                            return;
+                        }
+                        createBroadcastHostRoom(code);
+                    });
+                } catch (_) {
+                    createBroadcastHostRoom(code);
+                }
+            }
+
+            function joinOnlineRoom(rawCode) {
                 const code = (rawCode || '').trim().toUpperCase();
                 if (code.length !== 4) {
                     showToast('Enter a 4-character Room Code');
                     return;
                 }
-                if (!fbReady || !fbDb || !fbUser || !fbFirestore) {
-                    lobbyState.roomStatus = 'ERROR';
-                    lobbyState.statusMsg = 'Cloud service unavailable — use Local 2P Lobby!';
-                    showToast('Online rooms unavailable in offline preview');
-                    return;
-                }
 
                 cleanupOnlineRoom();
                 lobbyState.roomStatus = 'CONNECTING';
-                lobbyState.statusMsg = `Joining ${code}...`;
+                lobbyState.statusMsg = `Connecting to Room ${code}...`;
+
+                if (isCanvasSandbox()) {
+                    joinBroadcastGuestRoom(code);
+                    return;
+                }
 
                 try {
-                    const roomRef = fbFirestore.doc(fbDb, 'artifacts', appId, 'public', 'data', 'smash_lobbies', code);
-                    const snap = await fbFirestore.getDoc(roomRef);
-                    if (!snap.exists()) {
-                        lobbyState.roomStatus = 'ERROR';
-                        lobbyState.statusMsg = `Room "${code}" not found!`;
-                        showToast(`Room "${code}" not found`);
-                        return;
-                    }
-                    const data = snap.data();
-                    if (data.guestUid && data.guestUid !== fbUser.uid && data.hostUid !== fbUser.uid) {
-                        lobbyState.roomStatus = 'ERROR';
-                        lobbyState.statusMsg = `Room "${code}" is already full!`;
-                        showToast(`Room "${code}" is full`);
-                        return;
-                    }
+                    lobbyState.transport = 'PEERJS';
+                    const peer = new window.Peer({
+                        debug: 0,
+                        config: {
+                            iceServers: [
+                                { urls: 'stun:stun.l.google.com:19302' },
+                                { urls: 'stun:stun1.l.google.com:19302' }
+                            ]
+                        }
+                    });
+                    lobbyState.peer = peer;
 
-                    lobbyState.role = (data.hostUid === fbUser.uid) ? 'HOST' : 'GUEST';
-                    lobbyState.roomCode = code;
-                    lobbyState.roomStatus = 'ACTIVE';
-                    lobbyState.p2Joined = true;
+                    lobbyState.connectTimeout = setTimeout(() => {
+                        if (lobbyState.roomStatus === 'CONNECTING') {
+                            cleanupOnlineRoom();
+                            lobbyState.roomStatus = 'ERROR';
+                            lobbyState.statusMsg = `Room "${code}" not found or host unreachable.`;
+                            showToast(`Room "${code}" timed out`);
+                        }
+                    }, 9000);
 
-                    if (lobbyState.role === 'GUEST') {
-                        await fbFirestore.updateDoc(roomRef, {
-                            guestUid: fbUser.uid,
-                            p2Name: lobbyState.p2Name || 'PLAYER 2',
-                            p2Ready: false,
-                            updatedAt: Date.now()
+                    peer.on('open', () => {
+                        const conn = peer.connect(PEER_PREFIX + code, { reliable: true });
+                        lobbyState.conn = conn;
+
+                        conn.on('open', () => {
+                            if (lobbyState.connectTimeout) {
+                                clearTimeout(lobbyState.connectTimeout);
+                                lobbyState.connectTimeout = null;
+                            }
+                            lobbyState.role = 'GUEST';
+                            lobbyState.roomCode = code;
+                            lobbyState.roomStatus = 'ACTIVE';
+                            lobbyState.p2Joined = true;
+                            if (!lobbyState.p2Name || lobbyState.p2Name === 'WAITING FOR P2...') {
+                                lobbyState.p2Name = 'PLAYER 2';
+                            }
+                            lobbyState.statusMsg = `Connected to Room ${code} (P2P)!`;
+                            bindDataConnection(conn, false);
+
+                            sendPeerPacket({
+                                type: 'GUEST_HELLO',
+                                p2Name: lobbyState.p2Name,
+                                p2FighterIdx: settings.p2FighterIdx
+                            });
+                            showToast(`Joined Room ${code}!`);
                         });
-                    }
 
-                    subscribeToRoom(code);
-                    showToast(`Joined Room: ${code}`);
-                } catch (e) {
-                    lobbyState.roomStatus = 'ERROR';
-                    lobbyState.statusMsg = 'Could not join room.';
+                        conn.on('error', () => {
+                            cleanupOnlineRoom();
+                            lobbyState.roomStatus = 'ERROR';
+                            lobbyState.statusMsg = `Failed to connect to "${code}".`;
+                        });
+                    });
+
+                    peer.on('error', (err) => {
+                        cleanupOnlineRoom();
+                        lobbyState.roomStatus = 'ERROR';
+                        lobbyState.statusMsg = err?.type === 'peer-unavailable'
+                            ? `Room "${code}" does not exist!`
+                            : `PeerJS Error: ${err?.type || 'Failed to join'}`;
+                        showToast(lobbyState.statusMsg);
+                    });
+                } catch (_) {
+                    joinBroadcastGuestRoom(code);
                 }
             }
 
-            function subscribeToRoom(code) {
-                if (!fbDb || !fbFirestore) return;
-                const roomRef = fbFirestore.doc(fbDb, 'artifacts', appId, 'public', 'data', 'smash_lobbies', code);
-                lobbyState.unsubRoom = fbFirestore.onSnapshot(roomRef, (snap) => {
-                    if (!snap.exists()) return;
-                    const d = snap.data();
-
-                    lobbyState.p1Name = d.p1Name || 'PLAYER 1';
-                    lobbyState.p2Joined = !!d.guestUid;
-                    lobbyState.p2Name = d.guestUid ? (d.p2Name || 'PLAYER 2') : 'WAITING FOR P2...';
-                    lobbyState.p1Ready = !!d.p1Ready;
-                    lobbyState.p2Ready = !!d.p2Ready;
-
-                    if (d.p1Emote && d.p1Emote !== lobbyState.p1Emote) {
-                        lobbyState.p1Emote = d.p1Emote;
-                        lobbyState.p1EmoteTimer = 150;
-                    }
-                    if (d.p2Emote && d.p2Emote !== lobbyState.p2Emote) {
-                        lobbyState.p2Emote = d.p2Emote;
-                        lobbyState.p2EmoteTimer = 150;
-                    }
-
-                    if (lobbyState.role === 'GUEST') {
-                        settings.p1FighterIdx = d.p1FighterIdx ?? 0;
-                        settings.stageIdx = d.stageIdx ?? 0;
-                        settings.stocks = d.stocks ?? 3;
-                        settings.itemsOn = d.itemsOn ?? true;
-                    } else {
-                        settings.p2FighterIdx = d.p2FighterIdx ?? 1;
-                    }
-
-                    if (d.status === 'BATTLE' && gameState === 'LOBBY') {
-                        settings.mode = '2P';
-                        startMatch(true);
-                    } else if (d.status === 'LOBBY' && (gameState === 'RESULTS' || gameState === 'BATTLE')) {
-                        gameState = 'LOBBY';
-                    }
-
-                    if (lobbyState.role === 'HOST' && d.guestSeq && d.guestSeq !== lobbyState.lastGuestSeq && d.guestInputJson) {
-                        lobbyState.lastGuestSeq = d.guestSeq;
-                        try {
-                            const parsed = JSON.parse(d.guestInputJson);
-                            Object.assign(lobbyState.remoteGuestInput, parsed);
-                        } catch (_) { }
-                    }
-
-                    if (lobbyState.role === 'GUEST' && d.status === 'BATTLE' && d.battleSnapshot) {
-                        try {
-                            applyHostBattleSnapshot(JSON.parse(d.battleSnapshot));
-                        } catch (_) { }
-                    }
-                }, (err) => {
-                    console.warn('Room listener error:', err);
-                });
-            }
-
             function pushLobbyUpdate(patch) {
-                if (lobbyState.type !== 'ONLINE' || lobbyState.roomStatus !== 'ACTIVE' || !fbDb || !fbFirestore || !lobbyState.roomCode) return;
-                const roomRef = fbFirestore.doc(fbDb, 'artifacts', appId, 'public', 'data', 'smash_lobbies', lobbyState.roomCode);
-                fbFirestore.updateDoc(roomRef, { ...patch, updatedAt: Date.now() }).catch(() => { });
+                if (lobbyState.type !== 'ONLINE' || lobbyState.roomStatus !== 'ACTIVE') return;
+                if (lobbyState.role === 'HOST') {
+                    if (patch.status === 'BATTLE') {
+                        sendPeerPacket({ type: 'START_BATTLE' });
+                    } else if (patch.status === 'LOBBY') {
+                        sendPeerPacket({ type: 'RETURN_LOBBY' });
+                    } else {
+                        broadcastHostLobbyState();
+                    }
+                } else {
+                    sendPeerPacket({
+                        type: 'GUEST_LOBBY_UPDATE',
+                        ...patch
+                    });
+                }
             }
 
             function buildHostBattleSnapshot() {
-                return JSON.stringify({
+                return {
                     t: matchTimer,
                     cd: countdownTimer,
                     ge: gameEndTimer,
@@ -558,7 +854,7 @@
                         dealt: Math.round(f.damageDealt),
                         peak: f.peakDamage
                     })),
-                    projs: projectiles.slice(0, 10).map(p => ({
+                    projs: projectiles.slice(0, 12).map(p => ({
                         x: Math.round(p.x),
                         y: Math.round(p.y),
                         r: p.radius,
@@ -571,11 +867,11 @@
                         t: it.type,
                         r: it.radius
                     }))
-                });
+                };
             }
 
             function applyHostBattleSnapshot(snap) {
-                if (!fighters || fighters.length < 2) return;
+                if (!snap || !fighters || fighters.length < 2) return;
                 matchTimer = snap.t ?? matchTimer;
                 countdownTimer = snap.cd ?? countdownTimer;
                 gameEndTimer = snap.ge ?? gameEndTimer;
@@ -588,12 +884,18 @@
                     snap.fighters.forEach((sf, i) => {
                         const f = fighters[i];
                         if (!f) return;
-                        f.x += (sf.x - f.x) * 0.65;
-                        f.y += (sf.y - f.y) * 0.65;
+                        f.x += (sf.x - f.x) * 0.72;
+                        f.y += (sf.y - f.y) * 0.72;
                         f.vx = sf.vx;
                         f.vy = sf.vy;
                         f.facing = sf.facing;
-                        if (sf.dmg > f.damage) f.damageShake = 10;
+                        if (sf.dmg > f.damage) {
+                            f.damageShake = 12;
+                            sfx.sfxHitLight();
+                        }
+                        if (sf.stocks < f.stocks) {
+                            sfx.sfxKO();
+                        }
                         f.damage = sf.dmg;
                         f.stocks = sf.stocks;
                         f.finalSmashMeter = sf.fs;
@@ -2989,14 +3291,32 @@
 
                 if (settings.mode === '2P' && lobbyState.type === 'ONLINE' && lobbyState.roomStatus === 'ACTIVE' && lobbyState.role === 'GUEST') {
                     const guestInp = readUnifiedLocalInput();
+                    const p = lobbyState.pendingGuestPulses;
+                    if (guestInp.leftJust) p.leftJust = true;
+                    if (guestInp.rightJust) p.rightJust = true;
+                    if (guestInp.jumpJust) p.jumpJust = true;
+                    if (guestInp.downJust) p.downJust = true;
+                    if (guestInp.atkJust) p.atkJust = true;
+                    if (guestInp.spcJust) p.spcJust = true;
+                    if (guestInp.shdJust) p.shdJust = true;
+                    if (guestInp.ultJust) p.ultJust = true;
+                    if (guestInp.dashTap) p.dashTap = guestInp.dashTap;
+
                     lobbyState.syncTick++;
-                    const hasPulse = guestInp.jumpJust || guestInp.atkJust || guestInp.spcJust || guestInp.shdJust || guestInp.ultJust;
-                    if (hasPulse || lobbyState.syncTick % 3 === 0) {
+                    const hasPulse = p.jumpJust || p.atkJust || p.spcJust || p.shdJust || p.ultJust || p.dashTap !== 0;
+                    if (hasPulse || lobbyState.syncTick % 2 === 0) {
                         lobbyState.guestInputSeq++;
-                        pushLobbyUpdate({
-                            guestInputJson: JSON.stringify(guestInp),
-                            guestSeq: lobbyState.guestInputSeq
+                        sendPeerPacket({
+                            type: 'GUEST_INPUT',
+                            seq: lobbyState.guestInputSeq,
+                            input: {
+                                ...guestInp,
+                                ...p
+                            }
                         });
+                        p.leftJust = p.rightJust = p.jumpJust = p.downJust = false;
+                        p.atkJust = p.spcJust = p.shdJust = p.ultJust = false;
+                        p.dashTap = 0;
                     }
                     updateEffects();
                     updateCamera(STAGES[settings.stageIdx]);
@@ -3139,11 +3459,14 @@
 
                 if (settings.mode === '2P' && lobbyState.type === 'ONLINE' && lobbyState.roomStatus === 'ACTIVE' && lobbyState.role === 'HOST') {
                     lobbyState.syncTick++;
-                    if (lobbyState.syncTick % 3 === 0 || gameEndTimer === 1) {
-                        pushLobbyUpdate({
-                            status: gameEndTimer === 1 ? 'RESULTS' : 'BATTLE',
-                            battleSnapshot: buildHostBattleSnapshot()
+                    if (lobbyState.syncTick % 2 === 0 || gameEndTimer === 1) {
+                        sendPeerPacket({
+                            type: 'BATTLE_SNAPSHOT',
+                            snap: buildHostBattleSnapshot()
                         });
+                        if (gameEndTimer === 1) {
+                            broadcastHostLobbyState('RESULTS');
+                        }
                     }
                 }
             }
@@ -4328,6 +4651,13 @@
                 }
             });
 
+            inpRoomCode.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    joinOnlineRoom(inpRoomCode.value);
+                }
+            });
+
             function syncLobbyHtmlInputs(show, p1Rect, p2Rect, codeRect) {
                 if (!show) {
                     lobbyInputsOverlay.style.display = 'none';
@@ -4487,7 +4817,7 @@
                     lobbyState.p1Ready = false;
                     lobbyState.p2Ready = false;
                 });
-                drawSmallBtn(W * 0.5 + 10, topBarY, 235, 32, '🌐 ONLINE 2P ROOM (CODE)', !isLocal ? '#059669' : '#1e293b', !isLocal ? '#facc15' : '#64748b', () => {
+                drawSmallBtn(W * 0.5 + 10, topBarY, 235, 32, '🌐 ONLINE 2P (PEERJS P2P)', !isLocal ? '#059669' : '#1e293b', !isLocal ? '#facc15' : '#64748b', () => {
                     lobbyState.type = 'ONLINE';
                     lobbyState.p1Ready = false;
                     lobbyState.p2Ready = false;
@@ -4515,9 +4845,11 @@
                         ctx.textAlign = 'left';
                         ctx.font = '700 15px "Chakra Petch", sans-serif';
                         ctx.fillStyle = '#4ade80';
-                        ctx.fillText(`● ROOM CODE: ${lobbyState.roomCode} (${lobbyState.role})`, barX + 16, 125);
+                        const modeTag = lobbyState.transport === 'BROADCAST' ? 'TAB P2P' : 'WEB P2P';
+                        const connBadge = lobbyState.p2Joined ? `${modeTag} LINKED` : 'WAITING FOR P2';
+                        ctx.fillText(`● CODE: ${lobbyState.roomCode} (${lobbyState.role} • ${connBadge})`, barX + 16, 125);
 
-                        drawSmallBtn(barX + 265, 105, 115, 30, '📋 COPY CODE', '#0284c7', '#38bdf8', () => {
+                        drawSmallBtn(barX + 335, 105, 115, 30, '📋 COPY CODE', '#0284c7', '#38bdf8', () => {
                             copyRoomCodeToClipboard(lobbyState.roomCode);
                         });
                         drawSmallBtn(barX + barW - 125, 105, 110, 30, '✕ LEAVE ROOM', '#7f1d1d', '#f87171', () => {
