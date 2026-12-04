@@ -230,10 +230,15 @@
     <script>
         /**
          * ============================================================================
-         * SUPER SMASH ARENA: ULTIMATE — 2-PLAYER LOBBY & SANS (UNDERTALE) EDITION
+         * SUPER SMASH ARENA: ULTIMATE — VERGIL, KRATOS & SANS EDITION
          * Complete 2D Platform Fighter with:
          *  - 2P BATTLE LOBBY: Local 2P Couch Lobby + Online 2P Rooms (PeerJS / Tab P2P)
-         *  - 5 Distinct Fighters: VANGUARD, BLAZE, TITAN, ARCANA, and SANS (Undertale)
+         *  - 7 Distinct Fighters: VANGUARD, BLAZE, TITAN, ARCANA, SANS (Undertale),
+         *    KRATOS (God of War), and VERGIL (Devil May Cry)
+         *  - Vergil Full Moveset: Summoned Swords, Rapid Slash, Trick Up,
+         *    Judgement Cut dimensional spheres & JUDGEMENT CUT END Final Smash
+         *  - Kratos Full Moveset: Leviathan Axe Boomerang/Recall, Blades of Chaos,
+         *    Icarus Ascension, Guardian Parry/Reflect & SPARTAN RAGE Final Smash
          *  - Sans Full Moveset: Gaster Blasters, Bone Waves, Shortcut Teleport,
          *    Blue Soul Slam, Karmic Retribution (KR), "MISS" Dodges & BAD TIME BARRAGE
          *  - 1P VS CPU, 2P Local/Online Versus, and full TRAINING MODE
@@ -846,6 +851,9 @@
                         item: f.heldItem,
                         kr: f.krTimer,
                         bs: f.blueSoulTimer,
+                        fr: f.frostTimer,
+                        sr: f.spartanRageTimer,
+                        dt: f.sinDtTimer,
                         kos: f.kos,
                         falls: f.falls,
                         dealt: Math.round(f.damageDealt),
@@ -854,6 +862,8 @@
                     projs: projectiles.slice(0, 14).map(p => ({
                         x: Math.round(p.x),
                         y: Math.round(p.y),
+                        vx: Math.round(p.vx * 10) / 10,
+                        vy: Math.round(p.vy * 10) / 10,
                         r: p.radius,
                         c: p.color,
                         t: p.type
@@ -867,6 +877,14 @@
                         fl: gb.fireLife,
                         mfl: gb.maxFireLife,
                         rc: gb.recoil
+                    })),
+                    jcs: judgementCutZones.slice(0, 6).map(jc => ({
+                        x: Math.round(jc.x),
+                        y: Math.round(jc.y),
+                        r: jc.radius,
+                        l: jc.life,
+                        ml: jc.maxLife,
+                        f: jc.isFinal
                     })),
                     items: items.slice(0, 4).map(it => ({
                         x: Math.round(it.x),
@@ -915,6 +933,9 @@
                         f.heldItem = sf.item;
                         f.krTimer = sf.kr || 0;
                         f.blueSoulTimer = sf.bs || 0;
+                        f.frostTimer = sf.fr || 0;
+                        f.spartanRageTimer = sf.sr || 0;
+                        f.sinDtTimer = sf.dt || 0;
                         f.kos = sf.kos;
                         f.falls = sf.falls;
                         f.damageDealt = sf.dealt;
@@ -925,7 +946,7 @@
                 if (Array.isArray(snap.projs)) {
                     projectiles = snap.projs.map(p => ({
                         owner: fighters[0],
-                        x: p.x, y: p.y, vx: 0, vy: 0,
+                        x: p.x, y: p.y, vx: p.vx || 0, vy: p.vy || 0,
                         radius: p.r, color: p.c, type: p.t, life: 10
                     }));
                 }
@@ -936,6 +957,15 @@
                         x: gb.x, y: gb.y, angle: gb.a, scale: gb.s,
                         delay: gb.d, fireLife: gb.fl, maxFireLife: gb.mfl,
                         recoil: gb.rc, hitTargets: new Set()
+                    }));
+                }
+
+                if (Array.isArray(snap.jcs)) {
+                    judgementCutZones = snap.jcs.map(jc => ({
+                        owner: fighters[0],
+                        x: jc.x, y: jc.y, radius: jc.r,
+                        life: jc.l, maxLife: jc.ml, isFinal: !!jc.f,
+                        hitTargets: new Set()
                     }));
                 }
 
@@ -1112,6 +1142,47 @@
                     this.playTone(165, 155, 0.055, 'square', 0.12);
                 }
 
+                sfxLeviathanAxe() {
+                    this.playNoise(0.14, 0.2, 3200);
+                    this.playTone(540, 1280, 0.16, 'triangle', 0.14);
+                    this.playTone(980, 1560, 0.14, 'sine', 0.11, 0.04);
+                }
+
+                sfxChaosBlades() {
+                    this.playNoise(0.18, 0.26, 2200);
+                    this.playTone(320, 110, 0.18, 'sawtooth', 0.18);
+                    this.playTone(760, 420, 0.12, 'square', 0.11, 0.03);
+                }
+
+                sfxSpartanRage() {
+                    this.playNoise(0.45, 0.35, 950);
+                    this.playTone(110, 55, 0.48, 'sawtooth', 0.28);
+                    this.playTone(165, 82, 0.42, 'square', 0.2, 0.04);
+                }
+
+                sfxYamatoSlash() {
+                    this.playNoise(0.09, 0.2, 3800);
+                    this.playTone(920, 2450, 0.11, 'sine', 0.14);
+                    this.playTone(1380, 3100, 0.09, 'triangle', 0.1, 0.02);
+                }
+
+                sfxMirageEdge() {
+                    this.playTone(680, 1480, 0.12, 'triangle', 0.13);
+                    this.playTone(1020, 1920, 0.1, 'sine', 0.1, 0.03);
+                }
+
+                sfxJudgementCut() {
+                    this.playNoise(0.22, 0.28, 3400);
+                    this.playTone(1650, 420, 0.2, 'sawtooth', 0.18);
+                    this.playTone(2400, 680, 0.18, 'sine', 0.14, 0.04);
+                }
+
+                sfxJudgementCutEnd() {
+                    this.playNoise(0.55, 0.38, 4200);
+                    this.playTone(2200, 180, 0.55, 'sawtooth', 0.24);
+                    this.playTone(1480, 120, 0.5, 'square', 0.18, 0.05);
+                }
+
                 sfxCountdown(go = false) {
                     if (go) {
                         this.playTone(587.33, 880, 0.25, 'square', 0.16);
@@ -1175,7 +1246,7 @@
             const sfx = new SoundEngine();
 
             // ==========================================================================
-            // 2. FIGHTER ROSTER & STAGE DEFINITIONS
+            // 2. FIGHTER ROSTER & STAGE DEFINITIONS (7 FIGHTERS INCLUDING VERGIL)
             // ==========================================================================
             const FIGHTERS = [
                 {
@@ -1297,6 +1368,54 @@
                     upSpecName: 'Shortcut',
                     downSpecName: 'Blue Soul Slam',
                     finalSmashName: 'BAD TIME BARRAGE'
+                },
+                {
+                    id: 'kratos',
+                    name: 'KRATOS',
+                    title: 'Ghost of Sparta',
+                    color: '#dc2626',
+                    accent: '#facc15',
+                    dark: '#78350f',
+                    speed: 6.7,
+                    airSpeed: 5.7,
+                    jumpForce: 15.5,
+                    doubleJumpForce: 14.2,
+                    maxJumps: 2,
+                    gravity: 0.73,
+                    fastFallSpeed: 17.5,
+                    weight: 1.22,
+                    width: 50,
+                    height: 82,
+                    stats: { Speed: 6, Power: 10, Weight: 9, Recovery: 6 },
+                    neutralSpecName: 'Leviathan Throw',
+                    sideSpecName: 'Blades of Chaos',
+                    upSpecName: 'Icarus Ascension',
+                    downSpecName: 'Guardian Parry',
+                    finalSmashName: 'SPARTAN RAGE'
+                },
+                {
+                    id: 'vergil',
+                    name: 'VERGIL',
+                    title: 'The Alpha and the Omega',
+                    color: '#2563eb',
+                    accent: '#38bdf8',
+                    dark: '#0f172a',
+                    speed: 8.8,
+                    airSpeed: 7.5,
+                    jumpForce: 16.2,
+                    doubleJumpForce: 15.0,
+                    maxJumps: 2,
+                    gravity: 0.65,
+                    fastFallSpeed: 17.0,
+                    weight: 0.94,
+                    width: 44,
+                    height: 78,
+                    stats: { Speed: 9, Power: 9, Weight: 5, Recovery: 9 },
+                    neutralSpecName: 'Summoned Swords',
+                    sideSpecName: 'Rapid Slash',
+                    upSpecName: 'Trick Up',
+                    downSpecName: 'Judgement Cut',
+                    finalSmashName: 'JUDGEMENT CUT END'
                 }
             ];
 
@@ -1359,7 +1478,7 @@
                 cpuLevel: 5,
                 itemsOn: true,
                 p1FighterIdx: 0,
-                p2FighterIdx: 4, // Default P2/CPU preview highlights SANS!
+                p2FighterIdx: 6, // Default P2/CPU preview highlights VERGIL!
                 stageIdx: 0
             };
 
@@ -1377,6 +1496,7 @@
             let fighters = [];
             let projectiles = [];
             let gasterBlasters = [];
+            let judgementCutZones = [];
             let items = [];
             let particles = [];
             let shockwaves = [];
@@ -1848,6 +1968,7 @@
 
                     // Special properties
                     this.counterActive = false;
+                    this.reflectActive = false;
                     this.superArmor = false;
                     this.heldItem = null;
                     this.itemAmmo = 0;
@@ -1856,6 +1977,9 @@
                     this.krAttacker = null;
                     this.eyeGlowTimer = 0;
                     this.blueSoulTimer = 0;
+                    this.frostTimer = 0;
+                    this.spartanRageTimer = 0;
+                    this.sinDtTimer = 0;
 
                     // Animation & AI
                     this.animFrame = 0;
@@ -1885,12 +2009,16 @@
                     this.shieldHP = 100;
                     this.shieldBroken = false;
                     this.counterActive = false;
+                    this.reflectActive = false;
                     this.superArmor = false;
                     this.heldItem = null;
                     this.slashArc = null;
                     this.activeHitbox = null;
                     this.krTimer = 0;
                     this.blueSoulTimer = 0;
+                    this.frostTimer = 0;
+                    this.spartanRageTimer = 0;
+                    this.sinDtTimer = 0;
                     spawnShockwave(this.x, this.y, 90, this.def.color, 5, 25);
                 }
 
@@ -1973,6 +2101,9 @@
                         } else if (this.def.id === 'sans' && dist > 135 && Math.random() < 0.48) {
                             this.aiIntent.moveX = dist < 210 ? -Math.sign(dx) : Math.sign(dx);
                             this.aiIntent.action = dist > 270 ? 'NEUTRAL_SPC' : 'SIDE_SPC';
+                        } else if (this.def.id === 'vergil' && dist > 120 && Math.random() < 0.5) {
+                            this.aiIntent.moveX = Math.sign(dx);
+                            this.aiIntent.action = dist > 260 ? 'NEUTRAL_SPC' : (Math.random() < 0.55 ? 'SIDE_SPC' : 'DOWN_SPC');
                         } else if (dist > 82) {
                             this.aiIntent.moveX = Math.sign(dx);
                             this.aiIntent.jump = dy < -70 && Math.random() < 0.55;
@@ -2053,6 +2184,9 @@
                     if (this.dropThroughTimer > 0) this.dropThroughTimer--;
                     if (this.eyeGlowTimer > 0) this.eyeGlowTimer--;
                     if (this.blueSoulTimer > 0) this.blueSoulTimer--;
+                    if (this.frostTimer > 0) this.frostTimer--;
+                    if (this.spartanRageTimer > 0) this.spartanRageTimer--;
+                    if (this.sinDtTimer > 0) this.sinDtTimer--;
 
                     // Karmic Retribution (KR) purple poison ticks from Sans
                     if (this.krTimer > 0) {
@@ -2158,6 +2292,7 @@
                         if (this.stateTimer <= 0) {
                             this.activeHitbox = null;
                             this.counterActive = false;
+                            this.reflectActive = false;
                             this.superArmor = false;
                             this.state = this.grounded ? 'IDLE' : 'FALL';
                         }
@@ -2253,7 +2388,7 @@
                         return;
                     }
 
-                    // Horizontal Movement
+                    // Horizontal Movement (with Kratos Frost Chill speed penalty)
                     this.crouching = this.grounded && inp.down;
                     if (this.crouching && this.onPassPlatform && inp.downJust) {
                         this.dropThroughTimer = 14;
@@ -2266,12 +2401,14 @@
                         this.facing = moveDir;
                     }
 
+                    const chillMult = this.frostTimer > 0 ? 0.68 : 1.0;
+
                     if (this.grounded) {
-                        const targetVx = this.crouching ? 0 : moveDir * this.def.speed;
+                        const targetVx = this.crouching ? 0 : moveDir * this.def.speed * chillMult;
                         this.vx += (targetVx - this.vx) * 0.34;
                         this.state = Math.abs(this.vx) > 0.7 ? 'RUN' : 'IDLE';
                     } else {
-                        const targetAirVx = moveDir * this.def.airSpeed;
+                        const targetAirVx = moveDir * this.def.airSpeed * chillMult;
                         this.vx += (targetAirVx - this.vx) * 0.14;
                         if (inp.downJust && this.vy > -1 && !this.fastFalling) {
                             this.fastFalling = true;
@@ -2310,7 +2447,11 @@
                     this.attackType = type;
                     this.hitTargets.clear();
                     const f = this.facing;
-                    sfx.sfxSlash();
+                    if (this.def.id === 'vergil') {
+                        sfx.sfxYamatoSlash();
+                    } else {
+                        sfx.sfxSlash();
+                    }
                     if (this.def.id === 'sans') this.eyeGlowTimer = 20;
 
                     if (type === 'JAB') {
@@ -2640,6 +2781,53 @@
                                 0.085,
                                 0.45
                             );
+                        } else if (id === 'kratos') {
+                            // Leviathan Throw & Instant Recall
+                            const existingAxe = projectiles.find(p => p.owner === this && p.type === 'leviathan_axe');
+                            if (existingAxe) {
+                                existingAxe.returning = true;
+                                sfx.sfxLeviathanAxe();
+                            } else {
+                                sfx.sfxLeviathanAxe();
+                                projectiles.push({
+                                    owner: this,
+                                    x: this.x + this.facing * 42,
+                                    y: this.y - 42,
+                                    vx: this.facing * 17.5,
+                                    vy: -0.6,
+                                    radius: 22,
+                                    damage: 13.5,
+                                    baseKB: 7.6,
+                                    kbGrowth: 0.082,
+                                    angle: 0.48,
+                                    color: '#38bdf8',
+                                    life: 95,
+                                    returnTimer: 26,
+                                    returning: false,
+                                    type: 'leviathan_axe',
+                                    frost: 145
+                                });
+                            }
+                        } else if (id === 'vergil') {
+                            // Summoned Swords (Mirage Blades): 3 staggered spectral katana bolts
+                            sfx.sfxMirageEdge();
+                            for (let s = 0; s < 3; s++) {
+                                projectiles.push({
+                                    owner: this,
+                                    x: this.x + this.facing * (34 + s * 16),
+                                    y: this.y - 54 + s * 11,
+                                    vx: this.facing * (17.5 + s * 1.2),
+                                    vy: (s - 1) * 0.45,
+                                    radius: 14,
+                                    damage: 4.5,
+                                    baseKB: 4.0,
+                                    kbGrowth: 0.04,
+                                    angle: 0.38,
+                                    color: '#38bdf8',
+                                    life: 58,
+                                    type: 'mirage_blade'
+                                });
+                            }
                         }
                     } else if (type === 'SIDE_SPECIAL') {
                         this.stateTimer = 22;
@@ -2725,6 +2913,42 @@
                                     spin: 0.28
                                 });
                             }
+                        } else if (id === 'kratos') {
+                            // Blades of Chaos Fiery Chain Lunge
+                            sfx.sfxChaosBlades();
+                            this.vx = this.facing * 17.5;
+                            this.vy = -1.2;
+                            spawnParticles(this.x, this.y - 36, 16, '#f97316', 2, 8, 16, 5);
+                            this.slashArc = { type: 'FSMASH', life: 16, maxLife: 16, color: '#f97316' };
+                            this.activeHitbox = {
+                                x: this.x + this.facing * 48,
+                                y: this.y - 38,
+                                r: 52,
+                                damage: 14.5,
+                                baseKB: 8.4,
+                                kbGrowth: 0.092,
+                                angle: 0.48,
+                                heavy: true
+                            };
+                        } else if (id === 'vergil') {
+                            // Rapid Slash: Blinding Iaido dash leaving delayed spatial cuts
+                            sfx.sfxYamatoSlash();
+                            this.vx = this.facing * 22.0;
+                            this.vy = -0.8;
+                            this.invulnTimer = Math.max(this.invulnTimer, 10);
+                            spawnShockwave(this.x + this.facing * 45, this.y - 38, 88, '#38bdf8', 5, 16);
+                            spawnParticles(this.x, this.y - 38, 18, '#60a5fa', 2, 9, 16, 4);
+                            this.slashArc = { type: 'FSMASH', life: 15, maxLife: 15, color: '#38bdf8' };
+                            this.activeHitbox = {
+                                x: this.x + this.facing * 46,
+                                y: this.y - 38,
+                                r: 48,
+                                damage: 13.5,
+                                baseKB: 8.2,
+                                kbGrowth: 0.09,
+                                angle: 0.46,
+                                heavy: true
+                            };
                         }
                     } else if (type === 'UP_SPECIAL') {
                         this.stateTimer = 26;
@@ -2806,6 +3030,45 @@
                             this.vy = -4.5;
                             this.invulnTimer = 16;
                             spawnShockwave(this.x, this.y - 36, 70, '#facc15', 4, 16);
+                        } else if (id === 'kratos') {
+                            // Icarus Ascension: Golden Wings Rising Slash
+                            sfx.sfxChaosBlades();
+                            this.vy = -18.2;
+                            this.vx = this.facing * 6.0;
+                            spawnShockwave(this.x, this.y, 75, '#facc15', 5, 18);
+                            spawnParticles(this.x, this.y - 24, 20, '#facc15', 2, 9, 18, 5);
+                            this.slashArc = { type: 'UTILT', life: 15, maxLife: 15, color: '#facc15' };
+                            this.activeHitbox = {
+                                x: this.x + this.facing * 20,
+                                y: this.y - 46,
+                                r: 52,
+                                damage: 14.5,
+                                baseKB: 8.6,
+                                kbGrowth: 0.092,
+                                angle: 1.32,
+                                heavy: true
+                            };
+                        } else if (id === 'vergil') {
+                            // Trick Up: Dark Slayer dimensional warp + rising Yamato crescent slash
+                            sfx.sfxYamatoSlash();
+                            spawnShockwave(this.x, this.y - 36, 70, '#2563eb', 4, 16);
+                            spawnParticles(this.x, this.y - 36, 16, '#38bdf8', 2, 8, 16, 4);
+                            this.x += this.facing * 56;
+                            this.y -= 176;
+                            this.vy = -5.5;
+                            this.invulnTimer = Math.max(this.invulnTimer, 14);
+                            spawnShockwave(this.x, this.y - 36, 78, '#38bdf8', 4, 18);
+                            this.slashArc = { type: 'UTILT', life: 14, maxLife: 14, color: '#38bdf8' };
+                            this.activeHitbox = {
+                                x: this.x + this.facing * 18,
+                                y: this.y - 44,
+                                r: 48,
+                                damage: 12,
+                                baseKB: 7.8,
+                                kbGrowth: 0.085,
+                                angle: 1.32,
+                                heavy: true
+                            };
                         }
                     } else if (type === 'DOWN_SPECIAL') {
                         this.stateTimer = 26;
@@ -2891,6 +3154,44 @@
                                     spin: 0.3
                                 });
                             }
+                        } else if (id === 'kratos') {
+                            // Guardian Parry & Projectile Reflector
+                            sfx.sfxShieldHit();
+                            this.counterActive = true;
+                            this.reflectActive = true;
+                            spawnShockwave(this.x + this.facing * 18, this.y - 38, 86, '#facc15', 6, 20);
+                            for (const p of projectiles) {
+                                if (p.owner !== this && Math.hypot(p.x - this.x, p.y - (this.y - 38)) < 115) {
+                                    p.owner = this;
+                                    p.vx = -p.vx * 1.45;
+                                    p.vy = -p.vy * 1.45;
+                                    p.damage *= 1.4;
+                                    p.color = '#facc15';
+                                    sfx.sfxShieldHit();
+                                    addTextPopup(this.x, this.y - 76, 'PARRIED!', '#facc15');
+                                }
+                            }
+                        } else if (id === 'vergil') {
+                            // Judgement Cut: Dimensional rift sphere at target range
+                            sfx.sfxJudgementCut();
+                            const target = fighters.find(f => f !== this && f.stocks > 0);
+                            const cutX = target && Math.abs(target.x - this.x) < 340
+                                ? target.x
+                                : this.x + this.facing * 165;
+                            const cutY = target && Math.abs(target.x - this.x) < 340
+                                ? target.y - 38
+                                : this.y - 42;
+                            judgementCutZones.push({
+                                owner: this,
+                                x: cutX,
+                                y: cutY,
+                                radius: 64,
+                                life: 24,
+                                maxLife: 24,
+                                isFinal: false,
+                                hitTargets: new Set()
+                            });
+                            spawnShockwave(cutX, cutY, 74, '#38bdf8', 4, 16);
                         }
                     }
                 }
@@ -2945,13 +3246,22 @@
                     this.finalSmashReady = false;
                     this.finalSmashMeter = 0;
                     this.state = 'FINAL_SMASH';
-                    this.stateTimer = this.def.id === 'sans' ? 92 : 75;
+                    this.stateTimer = this.def.id === 'sans' ? 92 : (this.def.id === 'vergil' ? 88 : 75);
                     this.invulnTimer = 110;
                     if (this.def.id === 'sans') this.eyeGlowTimer = 110;
+                    if (this.def.id === 'kratos') this.spartanRageTimer = 120;
+                    if (this.def.id === 'vergil') this.sinDtTimer = 115;
                     this.vx = 0;
                     this.vy = 0;
                     hitstopFrames = 22;
-                    sfx.sfxFinalSmash();
+                    if (this.def.id === 'kratos') {
+                        sfx.sfxSpartanRage();
+                    } else if (this.def.id === 'vergil') {
+                        sfx.sfxJudgementCutEnd();
+                        addTextPopup(this.x, this.y - 84, 'I NEED MORE POWER!', '#38bdf8');
+                    } else {
+                        sfx.sfxFinalSmash();
+                    }
                     triggerScreenShake(14);
                     spawnShockwave(this.x, this.y - 40, 220, this.def.accent, 10, 32);
                     spawnParticles(this.x, this.y - 40, 35, this.def.color, 4, 14, 28, 6);
@@ -3064,6 +3374,57 @@
                                 const by = target.y - 46;
                                 const ang = Math.atan2((target.y - 36) - by, target.x - bx);
                                 spawnGasterBlaster(this, bx, by, ang, 1.55, 10, 18, 14.5, 0.155, 0.56);
+                            }
+                        }
+                    } else if (id === 'kratos') {
+                        // SPARTAN RAGE: Volcanic Fury Blitz + Olympian Slam Finisher
+                        if (target && this.stateTimer > 15 && this.stateTimer % 10 === 0) {
+                            this.x = target.x - this.facing * 42;
+                            this.y = target.y - 10;
+                            sfx.sfxChaosBlades();
+                            triggerScreenShake(11);
+                            spawnShockwave(target.x, target.y - 36, 85, '#dc2626', 6, 16);
+                            spawnParticles(target.x, target.y - 36, 14, '#facc15', 3, 10, 16, 4.5);
+                            applyHit(this, target, {
+                                damage: 5.0, baseKB: 1.6, kbGrowth: 0.01, angle: 1.15, heavy: false, noHitstop: true
+                            });
+                        } else if (target && this.stateTimer === 12) {
+                            sfx.sfxSpartanRage();
+                            triggerScreenShake(18);
+                            spawnShockwave(target.x, target.y - 30, 190, '#facc15', 9, 24);
+                            applyHit(this, target, {
+                                damage: 16, baseKB: 14.2, kbGrowth: 0.15, angle: 0.56, heavy: true
+                            });
+                        }
+                    } else if (id === 'vergil') {
+                        // JUDGEMENT CUT END — Dimensional Space Fracture + Yamato Sheath Shatter
+                        if (target) {
+                            if (this.stateTimer > 16 && this.stateTimer % 11 === 0) {
+                                sfx.sfxJudgementCut();
+                                triggerScreenShake(11);
+                                const jx = target.x + (Math.random() - 0.5) * 90;
+                                const jy = (target.y - 36) + (Math.random() - 0.5) * 60;
+                                judgementCutZones.push({
+                                    owner: this,
+                                    x: jx,
+                                    y: jy,
+                                    radius: 86,
+                                    life: 16,
+                                    maxLife: 16,
+                                    isFinal: true,
+                                    hitTargets: new Set()
+                                });
+                                applyHit(this, target, {
+                                    damage: 4.5, baseKB: 1.4, kbGrowth: 0.01, angle: 1.15, heavy: false, noHitstop: true
+                                });
+                            } else if (this.stateTimer === 12) {
+                                sfx.sfxJudgementCutEnd();
+                                triggerScreenShake(18);
+                                addTextPopup(this.x, this.y - 82, 'SLAY ALL...', '#ffffff');
+                                spawnShockwave(target.x, target.y - 36, 230, '#38bdf8', 10, 26);
+                                applyHit(this, target, {
+                                    damage: 16, baseKB: 14.4, kbGrowth: 0.152, angle: 0.55, heavy: true
+                                });
                             }
                         }
                     }
@@ -3196,10 +3557,15 @@
                     target.krAttacker = attacker;
                 }
 
+                if (hb.frost) {
+                    target.frostTimer = Math.max(target.frostTimer, hb.frost);
+                }
+
                 if (target.counterActive) {
                     target.counterActive = false;
+                    target.reflectActive = false;
                     sfx.sfxShieldHit();
-                    spawnShockwave(target.x, target.y - 38, 110, '#38bdf8', 7, 20);
+                    spawnShockwave(target.x, target.y - 38, 110, target.def.accent || '#38bdf8', 7, 20);
                     if (attacker) {
                         applyHit(target, attacker, {
                             damage: Math.max(12, hb.damage * 1.4),
@@ -3319,6 +3685,7 @@
 
                 projectiles = [];
                 gasterBlasters = [];
+                judgementCutZones = [];
                 items = [];
                 particles = [];
                 shockwaves = [];
@@ -3353,6 +3720,7 @@
                 fighters[0].damage = 0;
                 fighters[0].krTimer = 0;
                 fighters[0].blueSoulTimer = 0;
+                fighters[0].frostTimer = 0;
                 fighters[0].state = 'IDLE';
 
                 fighters[1].x = 165;
@@ -3362,10 +3730,12 @@
                 fighters[1].damage = 0;
                 fighters[1].krTimer = 0;
                 fighters[1].blueSoulTimer = 0;
+                fighters[1].frostTimer = 0;
                 fighters[1].state = 'IDLE';
 
                 projectiles = [];
                 gasterBlasters = [];
+                judgementCutZones = [];
                 particles = [];
                 shockwaves = [];
                 trainingState.comboCount = 0;
@@ -3536,7 +3906,29 @@
                 for (let i = projectiles.length - 1; i >= 0; i--) {
                     const p = projectiles[i];
                     p.life--;
-                    if (p.homing) {
+
+                    // Kratos's Leviathan Axe boomerang return logic
+                    if (p.type === 'leviathan_axe') {
+                        if (p.returnTimer > 0) {
+                            p.returnTimer--;
+                            if (p.returnTimer === 0) p.returning = true;
+                        }
+                        if (p.returning && p.owner) {
+                            const tx = p.owner.x;
+                            const ty = p.owner.y - 40;
+                            const dx = tx - p.x;
+                            const dy = ty - p.y;
+                            const dist = Math.hypot(dx, dy);
+                            if (dist < 32) {
+                                sfx.sfxShieldHit();
+                                spawnParticles(tx, ty, 8, '#38bdf8', 1, 5, 12, 3.5);
+                                projectiles.splice(i, 1);
+                                continue;
+                            }
+                            p.vx = (dx / Math.max(1, dist)) * 21;
+                            p.vy = (dy / Math.max(1, dist)) * 21;
+                        }
+                    } else if (p.homing) {
                         const target = fighters.find(f => f !== p.owner && f.stocks > 0);
                         if (target) {
                             const ang = Math.atan2((target.y - 36) - p.y, target.x - p.x);
@@ -3566,9 +3958,14 @@
                                 baseKB: p.baseKB,
                                 kbGrowth: p.kbGrowth,
                                 angle: p.angle,
-                                heavy: p.type === 'nova' || p.type === 'beam'
+                                heavy: p.type === 'nova' || p.type === 'beam' || p.type === 'leviathan_axe',
+                                frost: p.frost || 0
                             });
-                            hit = true;
+                            if (p.type === 'leviathan_axe') {
+                                p.returning = true;
+                            } else {
+                                hit = true;
+                            }
                             break;
                         }
                     }
@@ -3623,6 +4020,36 @@
                         if (gb.fireLife <= 0) {
                             gasterBlasters.splice(i, 1);
                         }
+                    }
+                }
+
+                // Update Vergil's Judgement Cut Dimensional Spheres
+                for (let i = judgementCutZones.length - 1; i >= 0; i--) {
+                    const jc = judgementCutZones[i];
+                    jc.life--;
+                    if (!jc.isFinal) {
+                        for (const f of fighters) {
+                            if (f === jc.owner || f.stocks <= 0 || jc.hitTargets.has(f)) continue;
+                            if (Math.hypot(f.x - jc.x, (f.y - 36) - jc.y) <= jc.radius + f.def.width * 0.45) {
+                                if (f.def.id === 'sans' && f.invulnTimer > 0 && f.state === 'DODGE') {
+                                    jc.hitTargets.add(f);
+                                    sfx.sfxSansVoice();
+                                    addTextPopup(f.x, f.y - 68, 'MISS', '#ffffff');
+                                    continue;
+                                }
+                                jc.hitTargets.add(f);
+                                applyHit(jc.owner, f, {
+                                    damage: 12.5,
+                                    baseKB: 7.8,
+                                    kbGrowth: 0.088,
+                                    angle: 1.12,
+                                    heavy: true
+                                });
+                            }
+                        }
+                    }
+                    if (jc.life <= 0) {
+                        judgementCutZones.splice(i, 1);
                     }
                 }
 
@@ -3892,6 +4319,231 @@
                     ctx.beginPath();
                     ctx.arc(3, -h + 15 - bob, 8, 0.15, Math.PI - 0.15);
                     ctx.stroke();
+                } else if (f.def.id === 'kratos') {
+                    // Spartan Rage Volcanic Aura
+                    if (f.spartanRageTimer > 0 || f.state === 'FINAL_SMASH') {
+                        ctx.save();
+                        ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
+                        ctx.strokeStyle = '#facc15';
+                        ctx.lineWidth = 3;
+                        ctx.beginPath();
+                        ctx.arc(0, -h * 0.5, 52 + Math.sin(f.animFrame * 0.5) * 5, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+
+                    // Armored Spartan Greaves & Boots
+                    ctx.strokeStyle = '#78350f';
+                    ctx.lineWidth = 10;
+                    ctx.lineCap = 'round';
+                    ctx.beginPath();
+                    ctx.moveTo(-7, -25 - bob);
+                    ctx.lineTo(-9 - runCycle * 13, -3);
+                    ctx.moveTo(7, -25 - bob);
+                    ctx.lineTo(9 + runCycle * 13, -3);
+                    ctx.stroke();
+
+                    // Gold Knee Guards
+                    ctx.fillStyle = '#facc15';
+                    ctx.fillRect(-12 - runCycle * 13, -15, 7, 10);
+                    ctx.fillRect(5 + runCycle * 13, -15, 7, 10);
+
+                    // Spartan Battle Skirt & Gold Belt
+                    ctx.fillStyle = '#451a03';
+                    ctx.beginPath();
+                    ctx.roundRect(-18, -36 - bob, 36, 15, 4);
+                    ctx.fill();
+                    ctx.fillStyle = '#d97706';
+                    ctx.fillRect(-18, -37 - bob, 36, 5);
+
+                    // Ash-White Muscular Torso
+                    ctx.fillStyle = '#f1f5f9';
+                    ctx.beginPath();
+                    ctx.roundRect(-w * 0.38, -h + 20 - bob, w * 0.76, h * 0.44, 9);
+                    ctx.fill();
+
+                    // Iconic Crimson Spartan Tattoo
+                    ctx.fillStyle = '#dc2626';
+                    ctx.beginPath();
+                    ctx.moveTo(-14, -h + 21 - bob);
+                    ctx.lineTo(-2, -h + 21 - bob);
+                    ctx.lineTo(12, -38 - bob);
+                    ctx.lineTo(2, -38 - bob);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    // Leather Shoulder Pauldron
+                    ctx.fillStyle = '#78350f';
+                    ctx.strokeStyle = '#facc15';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(-11, -h + 25 - bob, 11, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+
+                    // Ash-White Head
+                    ctx.fillStyle = '#f1f5f9';
+                    ctx.beginPath();
+                    ctx.arc(2, -h + 10 - bob, 14.5, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Crimson Eye Tattoo Stripe
+                    ctx.fillStyle = '#dc2626';
+                    ctx.fillRect(3, -h + 2 - bob, 5, 14);
+
+                    // Thick Dark Spartan Beard
+                    ctx.fillStyle = '#1e293b';
+                    ctx.beginPath();
+                    ctx.arc(4, -h + 14 - bob, 11, 0.05, Math.PI - 0.05);
+                    ctx.fill();
+
+                    // Fierce Eye
+                    ctx.fillStyle = (f.spartanRageTimer > 0 || f.state === 'FINAL_SMASH') ? '#facc15' : '#ef4444';
+                    ctx.fillRect(6, -h + 7 - bob, 6, 3.5);
+
+                    // Golden Guardian Shield when Down Special active
+                    if (f.state === 'SPECIAL' && f.attackType === 'DOWN_SPECIAL') {
+                        ctx.save();
+                        ctx.fillStyle = '#facc15';
+                        ctx.strokeStyle = '#92400e';
+                        ctx.lineWidth = 3;
+                        ctx.beginPath();
+                        ctx.ellipse(22, -40 - bob, 10, 24, 0, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.stroke();
+                        ctx.restore();
+                    } else {
+                        // Leviathan Axe (if not thrown) + Blades of Chaos
+                        const axeOut = projectiles.some(p => p.owner === f && p.type === 'leviathan_axe');
+                        if (!axeOut) {
+                            ctx.strokeStyle = '#78350f';
+                            ctx.lineWidth = 4;
+                            ctx.beginPath();
+                            ctx.moveTo(12, -32 - bob);
+                            ctx.lineTo(34, -56 - bob);
+                            ctx.stroke();
+
+                            ctx.fillStyle = '#e2e8f0';
+                            ctx.strokeStyle = '#38bdf8';
+                            ctx.lineWidth = 2;
+                            ctx.beginPath();
+                            ctx.moveTo(28, -50 - bob);
+                            ctx.lineTo(44, -64 - bob);
+                            ctx.lineTo(46, -46 - bob);
+                            ctx.closePath();
+                            ctx.fill();
+                            ctx.stroke();
+                        }
+
+                        // Chain & Blade of Chaos
+                        ctx.strokeStyle = '#94a3b8';
+                        ctx.lineWidth = 2;
+                        ctx.beginPath();
+                        ctx.moveTo(-12, -34 - bob);
+                        ctx.lineTo(-28, -22 - bob);
+                        ctx.stroke();
+
+                        ctx.fillStyle = '#f97316';
+                        ctx.beginPath();
+                        ctx.moveTo(-26, -24 - bob);
+                        ctx.lineTo(-40, -14 - bob);
+                        ctx.lineTo(-32, -28 - bob);
+                        ctx.closePath();
+                        ctx.fill();
+                    }
+                } else if (f.def.id === 'vergil') {
+                    // Sin Devil Trigger Spectral Aura during Final Smash
+                    if (f.sinDtTimer > 0 || f.state === 'FINAL_SMASH') {
+                        ctx.save();
+                        ctx.fillStyle = 'rgba(37, 99, 235, 0.28)';
+                        ctx.strokeStyle = '#38bdf8';
+                        ctx.lineWidth = 3;
+                        ctx.beginPath();
+                        ctx.arc(0, -h * 0.5, 50 + Math.sin(f.animFrame * 0.55) * 5, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+
+                    // Dark Tactical Boots & Trousers
+                    ctx.strokeStyle = '#0f172a';
+                    ctx.lineWidth = 8.5;
+                    ctx.lineCap = 'round';
+                    ctx.beginPath();
+                    ctx.moveTo(-6, -24 - bob);
+                    ctx.lineTo(-8 - runCycle * 14, -2);
+                    ctx.moveTo(6, -24 - bob);
+                    ctx.lineTo(8 + runCycle * 14, -2);
+                    ctx.stroke();
+
+                    // Flowing Royal-Blue Coat Tails
+                    ctx.fillStyle = '#1d4ed8';
+                    ctx.beginPath();
+                    ctx.moveTo(-10, -34 - bob);
+                    const coatSway = Math.sin(f.animFrame * 0.3) * 6;
+                    ctx.lineTo(-24 - coatSway, -6);
+                    ctx.lineTo(-4, -10);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    // Iconic Royal Blue Longcoat & Silver Trim
+                    ctx.fillStyle = '#2563eb';
+                    ctx.beginPath();
+                    ctx.roundRect(-w * 0.36, -h + 20 - bob, w * 0.72, h * 0.45, 9);
+                    ctx.fill();
+
+                    // Dark Inner Vest & Gold/Silver Ascot Clasp
+                    ctx.fillStyle = '#0f172a';
+                    ctx.fillRect(-3, -h + 21 - bob, 11, 24);
+                    ctx.fillStyle = '#facc15';
+                    ctx.beginPath();
+                    ctx.arc(4, -h + 26 - bob, 3.5, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Popped Coat Collar
+                    ctx.fillStyle = '#1e40af';
+                    ctx.beginPath();
+                    ctx.moveTo(-15, -h + 21 - bob);
+                    ctx.lineTo(-18, -h + 13 - bob);
+                    ctx.lineTo(14, -h + 16 - bob);
+                    ctx.lineTo(12, -h + 22 - bob);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    // Face & Sharp Blue Eyes
+                    ctx.fillStyle = '#f8fafc';
+                    ctx.beginPath();
+                    ctx.arc(2, -h + 10 - bob, 13.5, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#38bdf8';
+                    ctx.fillRect(5, -h + 7 - bob, 7, 3.5);
+
+                    // Slicked-Back Silver-White Hair
+                    ctx.fillStyle = '#e2e8f0';
+                    ctx.beginPath();
+                    ctx.moveTo(13, -h + 5 - bob);
+                    ctx.quadraticCurveTo(4, -h - 8 - bob, -16, -h + 2 - bob);
+                    ctx.lineTo(-18, -h + 12 - bob);
+                    ctx.quadraticCurveTo(-4, -h + 6 - bob, 13, -h + 5 - bob);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    // Yamato Scabbard (Left Hip) & Gleaming Katana Blade
+                    ctx.strokeStyle = '#090d16';
+                    ctx.lineWidth = 4.5;
+                    ctx.beginPath();
+                    ctx.moveTo(-22, -24 - bob);
+                    ctx.lineTo(14, -36 - bob);
+                    ctx.stroke();
+
+                    ctx.strokeStyle = '#e0f2fe';
+                    ctx.lineWidth = 2.6;
+                    ctx.beginPath();
+                    ctx.moveTo(12, -36 - bob);
+                    ctx.lineTo(46, -54 - bob);
+                    ctx.stroke();
                 } else {
                     ctx.strokeStyle = f.def.dark;
                     ctx.lineWidth = f.def.id === 'titan' ? 11 : 8;
@@ -3977,6 +4629,17 @@
                     ctx.stroke();
                 }
 
+                // Frost Chill Aura if struck by Kratos's Leviathan Axe
+                if (f.frostTimer > 0) {
+                    ctx.strokeStyle = '#38bdf8';
+                    ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.roundRect(-f.def.width * 0.45, -f.def.height, f.def.width * 0.9, f.def.height, 8);
+                    ctx.fill();
+                    ctx.stroke();
+                }
+
                 // Shield Bubble
                 if (f.state === 'SHIELD') {
                     const r = 24 + (f.shieldHP / 100) * 24;
@@ -4051,6 +4714,39 @@
                         ctx.arc(p.radius * 1.1, -4, 4.5, 0, Math.PI * 2);
                         ctx.arc(p.radius * 1.1, 4, 4.5, 0, Math.PI * 2);
                         ctx.fill();
+                    } else if (p.type === 'leviathan_axe') {
+                        ctx.rotate(matchTimer * 0.42);
+                        ctx.strokeStyle = '#78350f';
+                        ctx.lineWidth = 5;
+                        ctx.beginPath();
+                        ctx.moveTo(-20, 0);
+                        ctx.lineTo(20, 0);
+                        ctx.stroke();
+
+                        ctx.fillStyle = '#f8fafc';
+                        ctx.strokeStyle = '#38bdf8';
+                        ctx.lineWidth = 2.5;
+                        ctx.beginPath();
+                        ctx.moveTo(6, -4);
+                        ctx.lineTo(22, -22);
+                        ctx.quadraticCurveTo(28, 0, 22, 22);
+                        ctx.lineTo(6, 4);
+                        ctx.closePath();
+                        ctx.fill();
+                        ctx.stroke();
+                    } else if (p.type === 'mirage_blade') {
+                        // Vergil's Glowing Spectral Summoned Sword
+                        ctx.rotate(Math.atan2(p.vy, p.vx));
+                        ctx.fillStyle = '#38bdf8';
+                        ctx.beginPath();
+                        ctx.moveTo(22, 0);
+                        ctx.lineTo(-14, -5);
+                        ctx.lineTo(-10, 0);
+                        ctx.lineTo(-14, 5);
+                        ctx.closePath();
+                        ctx.fill();
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fillRect(-10, -1.5, 26, 3);
                     } else if (p.type === 'laser' || p.type === 'beam') {
                         ctx.fillRect(-p.radius * 1.6, -5, p.radius * 3.2, 10);
                     } else {
@@ -4106,6 +4802,32 @@
                     ctx.beginPath();
                     ctx.arc(6, -10 - jawOpen * 0.3, 5.5, 0, Math.PI * 2);
                     ctx.fill();
+                    ctx.restore();
+                }
+
+                // Render Vergil's Judgement Cut Dimensional Spheres
+                for (const jc of judgementCutZones) {
+                    ctx.save();
+                    const alpha = Math.max(0.15, jc.life / jc.maxLife);
+                    ctx.globalAlpha = alpha;
+                    ctx.fillStyle = 'rgba(37, 99, 235, 0.25)';
+                    ctx.strokeStyle = '#38bdf8';
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.arc(jc.x, jc.y, jc.radius, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+
+                    // Rapid crisscrossing spatial slash lines inside the sphere
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = 2.2;
+                    for (let k = 0; k < 6; k++) {
+                        const a = (jc.life * 0.45) + k * (Math.PI / 3);
+                        ctx.beginPath();
+                        ctx.moveTo(jc.x + Math.cos(a) * jc.radius * 1.15, jc.y + Math.sin(a) * jc.radius * 1.15);
+                        ctx.lineTo(jc.x - Math.cos(a) * jc.radius * 1.15, jc.y - Math.sin(a) * jc.radius * 1.15);
+                        ctx.stroke();
+                    }
                     ctx.restore();
                 }
             }
@@ -4471,6 +5193,93 @@
                     return;
                 }
 
+                if (fDef.id === 'kratos') {
+                    ctx.strokeStyle = '#78350f';
+                    ctx.lineWidth = 8;
+                    ctx.beginPath();
+                    ctx.moveTo(-6, -22 - bob);
+                    ctx.lineTo(-7, -3);
+                    ctx.moveTo(6, -22 - bob);
+                    ctx.lineTo(7, -3);
+                    ctx.stroke();
+                    ctx.fillStyle = '#451a03';
+                    ctx.fillRect(-15, -32 - bob, 30, 12);
+                    ctx.fillStyle = '#f1f5f9';
+                    ctx.beginPath();
+                    ctx.roundRect(-w * 0.36, -h + 18 - bob, w * 0.72, h * 0.44, 8);
+                    ctx.fill();
+                    ctx.fillStyle = '#dc2626';
+                    ctx.beginPath();
+                    ctx.moveTo(-12, -h + 19 - bob);
+                    ctx.lineTo(-2, -h + 19 - bob);
+                    ctx.lineTo(10, -34 - bob);
+                    ctx.lineTo(1, -34 - bob);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.fillStyle = '#78350f';
+                    ctx.beginPath();
+                    ctx.arc(-10, -h + 23 - bob, 9, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#f1f5f9';
+                    ctx.beginPath();
+                    ctx.arc(2, -h + 9 - bob, 12.5, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#dc2626';
+                    ctx.fillRect(3, -h + 2 - bob, 4, 12);
+                    ctx.fillStyle = '#1e293b';
+                    ctx.beginPath();
+                    ctx.arc(3, -h + 13 - bob, 9.5, 0.05, Math.PI - 0.05);
+                    ctx.fill();
+                    ctx.fillStyle = '#ef4444';
+                    ctx.fillRect(5, -h + 6 - bob, 5, 3);
+                    ctx.restore();
+                    return;
+                }
+
+                if (fDef.id === 'vergil') {
+                    ctx.strokeStyle = '#0f172a';
+                    ctx.lineWidth = 6.5;
+                    ctx.beginPath();
+                    ctx.moveTo(-5, -20 - bob);
+                    ctx.lineTo(-6, -3);
+                    ctx.moveTo(5, -20 - bob);
+                    ctx.lineTo(6, -3);
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#2563eb';
+                    ctx.beginPath();
+                    ctx.roundRect(-w * 0.36, -h + 18 - bob, w * 0.72, h * 0.45, 8);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#0f172a';
+                    ctx.fillRect(-2, -h + 19 - bob, 9, 20);
+
+                    ctx.fillStyle = '#f8fafc';
+                    ctx.beginPath();
+                    ctx.arc(2, -h + 9 - bob, 12, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#38bdf8';
+                    ctx.fillRect(4, -h + 6 - bob, 6, 3);
+
+                    ctx.fillStyle = '#e2e8f0';
+                    ctx.beginPath();
+                    ctx.moveTo(11, -h + 4 - bob);
+                    ctx.quadraticCurveTo(3, -h - 7 - bob, -14, -h + 2 - bob);
+                    ctx.lineTo(-15, -h + 10 - bob);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    ctx.strokeStyle = '#e0f2fe';
+                    ctx.lineWidth = 2.4;
+                    ctx.beginPath();
+                    ctx.moveTo(8, -32 - bob);
+                    ctx.lineTo(38, -48 - bob);
+                    ctx.stroke();
+                    ctx.restore();
+                    return;
+                }
+
                 ctx.fillStyle = fDef.accent;
                 ctx.beginPath();
                 ctx.moveTo(-6, -h + 20 - bob);
@@ -4513,7 +5322,7 @@
 
                 ctx.font = '700 16px "Chakra Petch", sans-serif';
                 ctx.fillStyle = '#38bdf8';
-                ctx.fillText('PLATFORM FIGHTER EDITION • FEATURING SANS (UNDERTALE)', W * 0.5, H * 0.17);
+                ctx.fillText('PLATFORM FIGHTER EDITION • FEATURING VERGIL, SANS & KRATOS', W * 0.5, H * 0.17);
 
                 ctx.font = '700 58px "Black Ops One", sans-serif';
                 ctx.fillStyle = '#000';
@@ -4553,7 +5362,7 @@
 
                 ctx.font = '600 14px "Chakra Petch", sans-serif';
                 ctx.fillStyle = '#cbd5e1';
-                ctx.fillText('Local & Online 2P Lobby • Combo Counter • Hitbox Visualizer • 5 Fighters (incl. SANS) • Final Smashes', W * 0.5, H * 0.87);
+                ctx.fillText('Local & Online 2P Lobby • Combo Counter • Hitbox Visualizer • 7 Fighters (incl. VERGIL, SANS & KRATOS) • Final Smashes', W * 0.5, H * 0.87);
                 ctx.restore();
 
                 if (justPressed['Enter'] || justPressed['Space']) {
@@ -4595,385 +5404,453 @@
                     });
 
                 drawButton(W * 0.5 + 8, tabY, tabW, 34, '🌐 ONLINE 2P ROOM (P2P)',
-                    lobbyState.type === 'ONLINE' ? '#059669' : '#1e293b',
+                    lobbyState.type === 'ONLINE' ? '#0891b2' : '#1e293b',
                     lobbyState.type === 'ONLINE' ? '#facc15' : '#64748b', () => {
                         if (lobbyState.type !== 'ONLINE') {
                             lobbyState.type = 'ONLINE';
                             lobbyState.role = 'HOST';
+                            lobbyState.roomStatus = 'IDLE';
                             lobbyState.p2Joined = false;
+                            lobbyState.p2Name = 'WAITING FOR P2...';
                             lobbyState.p1Ready = false;
                             lobbyState.p2Ready = false;
-                            lobbyState.statusMsg = 'Create a Room or enter a 4-letter Room Code to join.';
                         }
                     });
 
-                let layout = {
-                    p1NameX: 0, p1NameY: 0, p1NameW: 165, p1NameH: 30,
-                    p2NameX: 0, p2NameY: 0, p2NameW: 165, p2NameH: 30,
-                    roomCodeX: 0, roomCodeY: 0, roomCodeW: 0, roomCodeH: 32
-                };
+                let topOffset = 102;
+                let roomCodeBox = { x: 0, y: 0, w: 0, h: 0 };
 
-                let cardsTopY = 104;
-
-                // Online Room Control Bar
                 if (lobbyState.type === 'ONLINE') {
-                    const barW = Math.min(760, W - 40);
+                    const barW = Math.min(860, W - 40);
+                    const barH = 54;
                     const barX = W * 0.5 - barW * 0.5;
-                    const barY = 100;
-                    cardsTopY = 166;
-
                     ctx.save();
-                    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
-                    ctx.strokeStyle = '#38bdf8';
+                    ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+                    ctx.strokeStyle = lobbyState.roomStatus === 'ACTIVE' ? '#10b981' : '#38bdf8';
                     ctx.lineWidth = 2;
                     ctx.beginPath();
-                    ctx.roundRect(barX, barY, barW, 56, 12);
+                    ctx.roundRect(barX, topOffset, barW, barH, 12);
                     ctx.fill();
                     ctx.stroke();
-                    ctx.restore();
 
-                    drawButton(barX + 12, barY + 11, 145, 34, '➕ CREATE ROOM', '#0284c7', '#7dd3fc', () => {
-                        createOnlineRoom();
-                    });
+                    if (lobbyState.roomStatus === 'ACTIVE') {
+                        ctx.textAlign = 'left';
+                        ctx.font = '700 13px "Chakra Petch", sans-serif';
+                        ctx.fillStyle = '#6ee7b7';
+                        ctx.fillText(`● ROOM CODE: ${lobbyState.roomCode} (${lobbyState.role})`, barX + 16, topOffset + 22);
+                        ctx.font = '600 12px "Chakra Petch", sans-serif';
+                        ctx.fillStyle = '#cbd5e1';
+                        ctx.fillText(lobbyState.statusMsg, barX + 16, topOffset + 41);
 
-                    layout.roomCodeX = Math.round(barX + 170);
-                    layout.roomCodeY = Math.round(barY + 12);
-                    layout.roomCodeW = 96;
-                    layout.roomCodeH = 32;
-
-                    drawButton(barX + 274, barY + 11, 95, 34, 'JOIN', '#059669', '#6ee7b7', () => {
-                        joinOnlineRoom(inpRoomCode.value);
-                    });
-
-                    if (lobbyState.roomCode) {
-                        drawButton(barX + 378, barY + 11, 142, 34, `CODE: ${lobbyState.roomCode} 📋`, '#312e81', '#facc15', () => {
-                            try {
-                                const tmp = document.createElement('textarea');
-                                tmp.value = lobbyState.roomCode;
-                                document.body.appendChild(tmp);
-                                tmp.select();
-                                document.execCommand('copy');
-                                document.body.removeChild(tmp);
-                                showToast(`Copied Room Code: ${lobbyState.roomCode}`);
-                            } catch (_) {
-                                showToast(`Room Code: ${lobbyState.roomCode}`);
+                        drawButton(barX + barW - 236, topOffset + 10, 110, 34, '📋 COPY CODE', '#1e293b', '#38bdf8', () => {
+                            if (navigator.clipboard) {
+                                navigator.clipboard.writeText(lobbyState.roomCode).catch(() => { });
                             }
+                            showToast(`Copied Room Code: ${lobbyState.roomCode}`);
                         });
-                    }
 
-                    ctx.save();
-                    ctx.textAlign = 'right';
-                    ctx.font = '600 12px "Chakra Petch", sans-serif';
-                    ctx.fillStyle = lobbyState.roomStatus === 'ERROR' ? '#f87171' : '#38bdf8';
-                    ctx.fillText(lobbyState.statusMsg || 'Ready for Online P2P', barX + barW - 14, barY + 32);
+                        drawButton(barX + barW - 118, topOffset + 10, 106, 34, 'LEAVE ROOM', '#7f1d1d', '#f87171', () => {
+                            cleanupOnlineRoom();
+                            lobbyState.p2Joined = false;
+                            lobbyState.p2Name = 'WAITING FOR P2...';
+                            lobbyState.p1Ready = false;
+                            lobbyState.p2Ready = false;
+                        });
+                    } else {
+                        drawButton(barX + 14, topOffset + 10, 165, 34, '➕ CREATE ROOM', '#059669', '#6ee7b7', () => {
+                            createOnlineRoom();
+                        });
+
+                        ctx.textAlign = 'left';
+                        ctx.font = '700 12px "Chakra Petch", sans-serif';
+                        ctx.fillStyle = '#94a3b8';
+                        ctx.fillText('OR ENTER CODE:', barX + 194, topOffset + 31);
+
+                        roomCodeBox = { x: barX + 305, y: topOffset + 11, w: 96, h: 32 };
+
+                        drawButton(barX + 410, topOffset + 10, 125, 34, '🔗 JOIN ROOM', '#2563eb', '#93c5fd', () => {
+                            joinOnlineRoom(inpRoomCode.value);
+                        });
+
+                        if (lobbyState.statusMsg) {
+                            ctx.textAlign = 'right';
+                            ctx.font = '600 12px "Chakra Petch", sans-serif';
+                            ctx.fillStyle = lobbyState.roomStatus === 'ERROR' ? '#f87171' : '#facc15';
+                            ctx.fillText(lobbyState.statusMsg, barX + barW - 14, topOffset + 31);
+                        }
+                    }
                     ctx.restore();
+                    topOffset += 64;
                 }
 
-                // Player 1 & Player 2 Cards
-                const cardW = Math.min(365, (W - 60) / 2);
-                const cardH = Math.min(315, H - cardsTopY - 125);
-                const gap = 24;
-                const leftCardX = W * 0.5 - cardW - gap * 0.5;
-                const rightCardX = W * 0.5 + gap * 0.5;
+                // Dual Player Lobby Cards (P1 Left, P2 Right)
+                const totalW = Math.min(980, W - 40);
+                const centerColW = Math.min(250, totalW * 0.28);
+                const cardW = (totalW - centerColW - 28) * 0.5;
+                const cardH = Math.min(340, H - topOffset - 84);
+                const leftX = W * 0.5 - totalW * 0.5;
+                const centerX = leftX + cardW + 14;
+                const rightX = centerX + centerColW + 14;
 
-                const canEditP1 = !(lobbyState.type === 'ONLINE' && lobbyState.role === 'GUEST');
-                const canEditP2 = !(lobbyState.type === 'ONLINE' && lobbyState.role === 'HOST');
+                const canEditP1 = lobbyState.type === 'LOCAL' || (lobbyState.role === 'HOST' && lobbyState.roomStatus === 'ACTIVE');
+                const canEditP2 = lobbyState.type === 'LOCAL' || (lobbyState.role === 'GUEST' && lobbyState.roomStatus === 'ACTIVE');
 
-                // --- P1 CARD ---
                 const p1F = FIGHTERS[settings.p1FighterIdx];
+                const p2F = FIGHTERS[settings.p2FighterIdx];
+
+                // --- PLAYER 1 CARD ---
                 ctx.save();
                 ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
                 ctx.strokeStyle = lobbyState.p1Ready ? '#10b981' : '#ef4444';
-                ctx.lineWidth = lobbyState.p1Ready ? 4 : 2.5;
+                ctx.lineWidth = 3;
                 ctx.beginPath();
-                ctx.roundRect(leftCardX, cardsTopY, cardW, cardH, 14);
+                ctx.roundRect(leftX, topOffset, cardW, cardH, 16);
                 ctx.fill();
                 ctx.stroke();
 
                 ctx.textAlign = 'left';
-                ctx.font = '700 14px "Black Ops One", sans-serif';
+                ctx.font = '700 14px "Chakra Petch", sans-serif';
                 ctx.fillStyle = '#ef4444';
-                ctx.fillText('P1 • WASD + J/K/L', leftCardX + 14, cardsTopY + 24);
-                ctx.restore();
+                ctx.fillText('PLAYER 1 (WASD + J/K/L/U)', leftX + 16, topOffset + 24);
 
-                layout.p1NameX = Math.round(leftCardX + cardW - 178);
-                layout.p1NameY = Math.round(cardsTopY + 8);
-
-                drawButton(leftCardX + 14, cardsTopY + 72, 36, 36, '◀', '#1e293b', '#ef4444', () => {
-                    if (!canEditP1) return;
-                    settings.p1FighterIdx = (settings.p1FighterIdx + FIGHTERS.length - 1) % FIGHTERS.length;
-                    pushLobbyUpdate({ p1FighterIdx: settings.p1FighterIdx });
-                });
-                drawButton(leftCardX + cardW - 50, cardsTopY + 72, 36, 36, '▶', '#1e293b', '#ef4444', () => {
-                    if (!canEditP1) return;
-                    settings.p1FighterIdx = (settings.p1FighterIdx + 1) % FIGHTERS.length;
-                    pushLobbyUpdate({ p1FighterIdx: settings.p1FighterIdx });
-                });
-
-                drawMiniFighterPreview(p1F, leftCardX + cardW * 0.5, cardsTopY + 122, t, 1);
-
-                ctx.save();
-                ctx.textAlign = 'center';
-                ctx.font = '700 20px "Black Ops One", sans-serif';
-                ctx.fillStyle = p1F.color;
-                ctx.fillText(p1F.name, leftCardX + cardW * 0.5, cardsTopY + 146);
-                ctx.font = '600 11px "Chakra Petch", sans-serif';
-                ctx.fillStyle = '#cbd5e1';
-                ctx.fillText(`N:${p1F.neutralSpecName} • S:${p1F.sideSpecName}`, leftCardX + cardW * 0.5, cardsTopY + 164);
-                ctx.fillText(`U:${p1F.upSpecName} • D:${p1F.downSpecName}`, leftCardX + cardW * 0.5, cardsTopY + 179);
+                drawMiniFighterPreview(p1F, leftX + cardW * 0.5, topOffset + 145, t, 1);
 
                 if (lobbyState.p1EmoteTimer > 0 && lobbyState.p1Emote) {
                     ctx.fillStyle = '#facc15';
-                    ctx.font = '700 14px "Black Ops One", sans-serif';
-                    ctx.fillText(`💬 "${lobbyState.p1Emote}"`, leftCardX + cardW * 0.5, cardsTopY + 54);
+                    ctx.beginPath();
+                    ctx.roundRect(leftX + cardW * 0.5 - 65, topOffset + 66, 130, 24, 8);
+                    ctx.fill();
+                    ctx.fillStyle = '#0f172a';
+                    ctx.font = '700 12px "Chakra Petch", sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(lobbyState.p1Emote, leftX + cardW * 0.5, topOffset + 82);
+                }
+
+                ctx.textAlign = 'center';
+                ctx.font = '700 22px "Black Ops One", sans-serif';
+                ctx.fillStyle = p1F.color;
+                ctx.fillText(p1F.name, leftX + cardW * 0.5, topOffset + 175);
+
+                if (canEditP1) {
+                    drawButton(leftX + 16, topOffset + 152, 42, 30, '◀', '#1e293b', '#ef4444', () => {
+                        settings.p1FighterIdx = (settings.p1FighterIdx - 1 + FIGHTERS.length) % FIGHTERS.length;
+                        lobbyState.p1Ready = false;
+                        pushLobbyUpdate({ p1FighterIdx: settings.p1FighterIdx, p1Ready: false });
+                    });
+                    drawButton(leftX + cardW - 58, topOffset + 152, 42, 30, '▶', '#1e293b', '#ef4444', () => {
+                        settings.p1FighterIdx = (settings.p1FighterIdx + 1) % FIGHTERS.length;
+                        lobbyState.p1Ready = false;
+                        pushLobbyUpdate({ p1FighterIdx: settings.p1FighterIdx, p1Ready: false });
+                    });
+
+                    const emotes = ['GLHF!', 'NICE!', '1 MORE!', 'GG!'];
+                    const emW = (cardW - 32 - 18) / 4;
+                    emotes.forEach((em, ei) => {
+                        drawButton(leftX + 16 + ei * (emW + 6), topOffset + 192, emW, 26, em, '#1e293b', '#64748b', () => {
+                            lobbyState.p1Emote = em;
+                            lobbyState.p1EmoteTimer = 150;
+                            pushLobbyUpdate({});
+                        });
+                    });
+
+                    drawButton(leftX + 16, topOffset + cardH - 48, cardW - 32, 36,
+                        lobbyState.p1Ready ? '✔ READY! (CLICK TO UNREADY)' : 'CLICK TO READY UP',
+                        lobbyState.p1Ready ? '#059669' : '#b91c1c',
+                        lobbyState.p1Ready ? '#6ee7b7' : '#fca5a5', () => {
+                            lobbyState.p1Ready = !lobbyState.p1Ready;
+                            pushLobbyUpdate({ p1Ready: lobbyState.p1Ready });
+                        });
+                } else {
+                    ctx.font = '700 14px "Chakra Petch", sans-serif';
+                    ctx.fillStyle = lobbyState.p1Ready ? '#10b981' : '#94a3b8';
+                    ctx.fillText(lobbyState.p1Ready ? '✔ PLAYER 1 IS READY' : 'SELECTING FIGHTER...', leftX + cardW * 0.5, topOffset + cardH - 26);
                 }
                 ctx.restore();
 
-                const emotes = ['GG!', 'GLHF!', 'BAD TIME!'];
-                emotes.forEach((em, eIdx) => {
-                    const ew = (cardW - 44) / 3;
-                    drawButton(leftCardX + 14 + eIdx * (ew + 8), cardsTopY + cardH - 86, ew, 28, em, '#1e293b', '#94a3b8', () => {
-                        if (!canEditP1) return;
-                        lobbyState.p1Emote = em;
-                        lobbyState.p1EmoteTimer = 150;
-                        pushLobbyUpdate({ p1Emote: em });
-                    });
-                });
+                // --- CENTER STAGE & MATCH RULES COLUMN ---
+                ctx.save();
+                ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+                ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.roundRect(centerX, topOffset, centerColW, cardH, 16);
+                ctx.fill();
+                ctx.stroke();
 
-                drawButton(leftCardX + 14, cardsTopY + cardH - 48, cardW - 28, 36,
-                    lobbyState.p1Ready ? '✔ P1 READY!' : 'CLICK TO READY UP (P1)',
-                    lobbyState.p1Ready ? '#059669' : '#7f1d1d',
-                    lobbyState.p1Ready ? '#6ee7b7' : '#f87171', () => {
-                        if (!canEditP1) return;
-                        lobbyState.p1Ready = !lobbyState.p1Ready;
-                        pushLobbyUpdate({ p1Ready: lobbyState.p1Ready });
+                ctx.textAlign = 'center';
+                ctx.font = '700 15px "Black Ops One", sans-serif';
+                ctx.fillStyle = '#facc15';
+                ctx.fillText('ARENA & RULES', centerX + centerColW * 0.5, topOffset + 26);
+
+                const stg = STAGES[settings.stageIdx];
+                ctx.font = '700 14px "Chakra Petch", sans-serif';
+                ctx.fillStyle = stg.themeColor;
+                ctx.fillText(stg.name, centerX + centerColW * 0.5, topOffset + 56);
+
+                const isHostOrLocal = lobbyState.type === 'LOCAL' || lobbyState.role === 'HOST';
+                if (isHostOrLocal) {
+                    drawButton(centerX + 14, topOffset + 68, centerColW - 28, 32, 'STAGE: CYCLE ▶', '#1e293b', stg.themeColor, () => {
+                        settings.stageIdx = (settings.stageIdx + 1) % STAGES.length;
+                        pushLobbyUpdate({});
                     });
 
-                // --- P2 CARD ---
-                const p2F = FIGHTERS[settings.p2FighterIdx];
+                    drawButton(centerX + 14, topOffset + 108, centerColW - 28, 32, `STOCKS: ${settings.stocks}`, '#1e293b', '#38bdf8', () => {
+                        settings.stocks = (settings.stocks % 5) + 1;
+                        pushLobbyUpdate({});
+                    });
+
+                    drawButton(centerX + 14, topOffset + 148, centerColW - 28, 32, `ITEMS: ${settings.itemsOn ? 'ON' : 'OFF'}`, '#1e293b', '#10b981', () => {
+                        settings.itemsOn = !settings.itemsOn;
+                        pushLobbyUpdate({});
+                    });
+
+                    drawButton(centerX + 14, topOffset + 188, centerColW - 28, 32, '🎲 RANDOM FIGHTERS', '#1e293b', '#a855f7', () => {
+                        settings.p1FighterIdx = Math.floor(Math.random() * FIGHTERS.length);
+                        settings.p2FighterIdx = Math.floor(Math.random() * FIGHTERS.length);
+                        pushLobbyUpdate({});
+                    });
+                } else {
+                    ctx.font = '600 13px "Chakra Petch", sans-serif';
+                    ctx.fillStyle = '#cbd5e1';
+                    ctx.fillText(`STOCKS: ${settings.stocks}`, centerX + centerColW * 0.5, topOffset + 95);
+                    ctx.fillText(`ITEMS: ${settings.itemsOn ? 'ON' : 'OFF'}`, centerX + centerColW * 0.5, topOffset + 120);
+                    ctx.fillStyle = '#94a3b8';
+                    ctx.font = '600 11px "Chakra Petch", sans-serif';
+                    ctx.fillText('Host controls rules', centerX + centerColW * 0.5, topOffset + 155);
+                }
+
+                const bothReady = lobbyState.p1Ready && lobbyState.p2Ready && lobbyState.p2Joined;
+                const canStart = isHostOrLocal && (lobbyState.type === 'LOCAL' || lobbyState.roomStatus === 'ACTIVE') && lobbyState.p2Joined;
+
+                if (canStart) {
+                    drawButton(centerX + 12, topOffset + cardH - 54, centerColW - 24, 42,
+                        bothReady ? '⚔ START BATTLE!' : '▶ FORCE START',
+                        bothReady ? '#059669' : '#d97706',
+                        '#facc15', () => {
+                            syncLobbyHtmlInputs(false);
+                            settings.mode = '2P';
+                            startMatch();
+                        });
+                } else {
+                    ctx.font = '700 12px "Chakra Petch", sans-serif';
+                    ctx.fillStyle = '#facc15';
+                    ctx.fillText(lobbyState.p2Joined ? 'WAITING FOR HOST...' : 'WAITING FOR P2...', centerX + centerColW * 0.5, topOffset + cardH - 28);
+                }
+                ctx.restore();
+
+                // --- PLAYER 2 CARD ---
                 ctx.save();
                 ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
                 ctx.strokeStyle = lobbyState.p2Ready ? '#10b981' : '#3b82f6';
-                ctx.lineWidth = lobbyState.p2Ready ? 4 : 2.5;
+                ctx.lineWidth = 3;
                 ctx.beginPath();
-                ctx.roundRect(rightCardX, cardsTopY, cardW, cardH, 14);
+                ctx.roundRect(rightX, topOffset, cardW, cardH, 16);
                 ctx.fill();
                 ctx.stroke();
 
                 ctx.textAlign = 'left';
-                ctx.font = '700 14px "Black Ops One", sans-serif';
+                ctx.font = '700 14px "Chakra Petch", sans-serif';
                 ctx.fillStyle = '#3b82f6';
-                const p2Hint = lobbyState.type === 'ONLINE' ? 'P2 • ONLINE GUEST' : 'P2 • ARROWS + NUM 1/2/3';
-                ctx.fillText(p2Hint, rightCardX + 14, cardsTopY + 24);
-                ctx.restore();
+                ctx.fillText('PLAYER 2 (ARROWS + NUM 1/2/3/0)', rightX + 16, topOffset + 24);
 
-                layout.p2NameX = Math.round(rightCardX + cardW - 178);
-                layout.p2NameY = Math.round(cardsTopY + 8);
-
-                drawButton(rightCardX + 14, cardsTopY + 72, 36, 36, '◀', '#1e293b', '#3b82f6', () => {
-                    if (!canEditP2) return;
-                    settings.p2FighterIdx = (settings.p2FighterIdx + FIGHTERS.length - 1) % FIGHTERS.length;
-                    pushLobbyUpdate({ p2FighterIdx: settings.p2FighterIdx });
-                });
-                drawButton(rightCardX + cardW - 50, cardsTopY + 72, 36, 36, '▶', '#1e293b', '#3b82f6', () => {
-                    if (!canEditP2) return;
-                    settings.p2FighterIdx = (settings.p2FighterIdx + 1) % FIGHTERS.length;
-                    pushLobbyUpdate({ p2FighterIdx: settings.p2FighterIdx });
-                });
-
-                drawMiniFighterPreview(p2F, rightCardX + cardW * 0.5, cardsTopY + 122, t, -1);
-
-                ctx.save();
-                ctx.textAlign = 'center';
-                ctx.font = '700 20px "Black Ops One", sans-serif';
-                ctx.fillStyle = p2F.color;
-                ctx.fillText(p2F.name, rightCardX + cardW * 0.5, cardsTopY + 146);
-                ctx.font = '600 11px "Chakra Petch", sans-serif';
-                ctx.fillStyle = '#cbd5e1';
-                ctx.fillText(`N:${p2F.neutralSpecName} • S:${p2F.sideSpecName}`, rightCardX + cardW * 0.5, cardsTopY + 164);
-                ctx.fillText(`U:${p2F.upSpecName} • D:${p2F.downSpecName}`, rightCardX + cardW * 0.5, cardsTopY + 179);
+                drawMiniFighterPreview(p2F, rightX + cardW * 0.5, topOffset + 145, t, -1);
 
                 if (lobbyState.p2EmoteTimer > 0 && lobbyState.p2Emote) {
                     ctx.fillStyle = '#facc15';
-                    ctx.font = '700 14px "Black Ops One", sans-serif';
-                    ctx.fillText(`💬 "${lobbyState.p2Emote}"`, rightCardX + cardW * 0.5, cardsTopY + 54);
+                    ctx.beginPath();
+                    ctx.roundRect(rightX + cardW * 0.5 - 65, topOffset + 66, 130, 24, 8);
+                    ctx.fill();
+                    ctx.fillStyle = '#0f172a';
+                    ctx.font = '700 12px "Chakra Petch", sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(lobbyState.p2Emote, rightX + cardW * 0.5, topOffset + 82);
+                }
+
+                ctx.textAlign = 'center';
+                ctx.font = '700 22px "Black Ops One", sans-serif';
+                ctx.fillStyle = p2F.color;
+                ctx.fillText(p2F.name, rightX + cardW * 0.5, topOffset + 175);
+
+                if (canEditP2) {
+                    drawButton(rightX + 16, topOffset + 152, 42, 30, '◀', '#1e293b', '#3b82f6', () => {
+                        settings.p2FighterIdx = (settings.p2FighterIdx - 1 + FIGHTERS.length) % FIGHTERS.length;
+                        lobbyState.p2Ready = false;
+                        pushLobbyUpdate({ p2FighterIdx: settings.p2FighterIdx, p2Ready: false });
+                    });
+                    drawButton(rightX + cardW - 58, topOffset + 152, 42, 30, '▶', '#1e293b', '#3b82f6', () => {
+                        settings.p2FighterIdx = (settings.p2FighterIdx + 1) % FIGHTERS.length;
+                        lobbyState.p2Ready = false;
+                        pushLobbyUpdate({ p2FighterIdx: settings.p2FighterIdx, p2Ready: false });
+                    });
+
+                    const emotes = ['GLHF!', 'NICE!', '1 MORE!', 'GG!'];
+                    const emW = (cardW - 32 - 18) / 4;
+                    emotes.forEach((em, ei) => {
+                        drawButton(rightX + 16 + ei * (emW + 6), topOffset + 192, emW, 26, em, '#1e293b', '#64748b', () => {
+                            lobbyState.p2Emote = em;
+                            lobbyState.p2EmoteTimer = 150;
+                            pushLobbyUpdate({ p2Emote: em });
+                        });
+                    });
+
+                    drawButton(rightX + 16, topOffset + cardH - 48, cardW - 32, 36,
+                        lobbyState.p2Ready ? '✔ READY! (CLICK TO UNREADY)' : 'CLICK TO READY UP',
+                        lobbyState.p2Ready ? '#059669' : '#1d4ed8',
+                        lobbyState.p2Ready ? '#6ee7b7' : '#93c5fd', () => {
+                            lobbyState.p2Ready = !lobbyState.p2Ready;
+                            pushLobbyUpdate({ p2Ready: lobbyState.p2Ready });
+                        });
+                } else {
+                    ctx.font = '700 14px "Chakra Petch", sans-serif';
+                    ctx.fillStyle = lobbyState.p2Ready ? '#10b981' : '#94a3b8';
+                    const p2Status = !lobbyState.p2Joined ? 'SHARE ROOM CODE FOR P2...' : (lobbyState.p2Ready ? '✔ PLAYER 2 IS READY' : 'SELECTING FIGHTER...');
+                    ctx.fillText(p2Status, rightX + cardW * 0.5, topOffset + cardH - 26);
                 }
                 ctx.restore();
 
-                emotes.forEach((em, eIdx) => {
-                    const ew = (cardW - 44) / 3;
-                    drawButton(rightCardX + 14 + eIdx * (ew + 8), cardsTopY + cardH - 86, ew, 28, em, '#1e293b', '#94a3b8', () => {
-                        if (!canEditP2) return;
-                        lobbyState.p2Emote = em;
-                        lobbyState.p2EmoteTimer = 150;
-                        pushLobbyUpdate({ p2Emote: em });
-                    });
+                syncLobbyHtmlInputs(true, {
+                    p1NameX: leftX + 16,
+                    p1NameY: topOffset + 32,
+                    p1NameW: cardW - 32,
+                    p1NameH: 30,
+                    p2NameX: rightX + 16,
+                    p2NameY: topOffset + 32,
+                    p2NameW: cardW - 32,
+                    p2NameH: 30,
+                    roomCodeX: roomCodeBox.x,
+                    roomCodeY: roomCodeBox.y,
+                    roomCodeW: roomCodeBox.w,
+                    roomCodeH: roomCodeBox.h
                 });
 
-                drawButton(rightCardX + 14, cardsTopY + cardH - 48, cardW - 28, 36,
-                    lobbyState.p2Ready ? '✔ P2 READY!' : 'CLICK TO READY UP (P2)',
-                    lobbyState.p2Ready ? '#059669' : '#1e3a8a',
-                    lobbyState.p2Ready ? '#6ee7b7' : '#93c5fd', () => {
-                        if (!canEditP2) return;
-                        lobbyState.p2Ready = !lobbyState.p2Ready;
-                        pushLobbyUpdate({ p2Ready: lobbyState.p2Ready });
-                    });
-
-                // Bottom Lobby Rules & Start Bar
-                const footY = H - 104;
-                const st = STAGES[settings.stageIdx];
-                drawButton(W * 0.5 - 360, footY, 230, 36, `ARENA: ${st.name}`, '#1e293b', '#38bdf8', () => {
-                    if (lobbyState.type === 'ONLINE' && lobbyState.role === 'GUEST') return;
-                    settings.stageIdx = (settings.stageIdx + 1) % STAGES.length;
-                    broadcastHostLobbyState();
-                });
-
-                drawButton(W * 0.5 - 118, footY, 115, 36, `STOCKS: ${settings.stocks}`, '#1e293b', '#facc15', () => {
-                    if (lobbyState.type === 'ONLINE' && lobbyState.role === 'GUEST') return;
-                    settings.stocks = (settings.stocks % 5) + 1;
-                    broadcastHostLobbyState();
-                });
-
-                drawButton(W * 0.5 + 9, footY, 120, 36, `ITEMS: ${settings.itemsOn ? 'ON' : 'OFF'}`, '#1e293b', '#10b981', () => {
-                    if (lobbyState.type === 'ONLINE' && lobbyState.role === 'GUEST') return;
-                    settings.itemsOn = !settings.itemsOn;
-                    broadcastHostLobbyState();
-                });
-
-                drawButton(W * 0.5 + 142, footY, 218, 36, '🎲 RANDOM FIGHTERS', '#312e81', '#a855f7', () => {
-                    if (canEditP1) {
-                        settings.p1FighterIdx = Math.floor(Math.random() * FIGHTERS.length);
-                        pushLobbyUpdate({ p1FighterIdx: settings.p1FighterIdx });
-                    }
-                    if (canEditP2) {
-                        settings.p2FighterIdx = Math.floor(Math.random() * FIGHTERS.length);
-                        pushLobbyUpdate({ p2FighterIdx: settings.p2FighterIdx });
-                    }
-                });
-
-                drawButton(W * 0.5 - 260, H - 56, 175, 42, '◀ MAIN MENU', '#334155', '#94a3b8', () => {
+                drawButton(20, H - 54, 150, 38, '◀ MAIN MENU', '#1e293b', '#94a3b8', () => {
                     if (lobbyState.type === 'ONLINE') cleanupOnlineRoom();
                     syncLobbyHtmlInputs(false);
                     gameState = 'TITLE';
                 });
-
-                const canHostStart = !(lobbyState.type === 'ONLINE' && lobbyState.role === 'GUEST');
-                const startText = canHostStart ? '🔥 START 2P BATTLE!' : 'WAITING FOR HOST TO START...';
-                drawButton(W * 0.5 - 65, H - 56, 325, 42, startText,
-                    canHostStart ? '#ef4444' : '#334155',
-                    canHostStart ? '#facc15' : '#64748b', () => {
-                        if (!canHostStart) {
-                            showToast('Only the Room Host can launch the match');
-                            return;
-                        }
-                        if (lobbyState.type === 'ONLINE' && (!lobbyState.p2Joined || lobbyState.roomStatus !== 'ACTIVE')) {
-                            showToast('Wait for Player 2 to join the room first!');
-                            return;
-                        }
-                        syncLobbyHtmlInputs(false);
-                        settings.mode = '2P';
-                        startMatch();
-                    });
-
-                syncLobbyHtmlInputs(true, layout);
             }
 
             function renderCharacterSelect(t) {
                 clickableRegions = [];
-                drawStageBackground(STAGES[settings.stageIdx], t);
+                syncLobbyHtmlInputs(false);
+                drawStageBackground(STAGES[0], t);
+
                 ctx.fillStyle = 'rgba(7, 9, 19, 0.78)';
                 ctx.fillRect(0, 0, W, H);
 
                 ctx.textAlign = 'center';
-                ctx.font = '700 38px "Black Ops One", sans-serif';
+                ctx.font = '700 34px "Black Ops One", sans-serif';
                 ctx.fillStyle = '#facc15';
-                ctx.fillText(settings.mode === 'TRAINING' ? 'TRAINING — SELECT FIGHTER' : 'SELECT YOUR FIGHTER', W * 0.5, 58);
+                ctx.fillText('CHOOSE YOUR FIGHTER', W * 0.5, 48);
 
-                const topBarY = 78;
-                drawButton(W * 0.5 - 325, topBarY, 150, 36, `STOCKS: ${settings.stocks}`, '#1e293b', '#facc15', () => {
+                const modeLabel = settings.mode === '1P' ? '1P VS CPU' : 'TRAINING MODE';
+                ctx.font = '700 14px "Chakra Petch", sans-serif';
+                ctx.fillStyle = '#38bdf8';
+                ctx.fillText(`MODE: ${modeLabel}  •  STOCKS: ${settings.stocks}  •  ITEMS: ${settings.itemsOn ? 'ON' : 'OFF'}`, W * 0.5, 72);
+
+                // Top Rules Bar
+                const barY = 84;
+                const pillW = 148;
+                const totalPillW = pillW * 4 + 30;
+                let px = W * 0.5 - totalPillW * 0.5;
+
+                drawButton(px, barY, pillW, 32, `STOCKS: ${settings.stocks}`, '#1e293b', '#38bdf8', () => {
                     settings.stocks = (settings.stocks % 5) + 1;
                 });
-                drawButton(W * 0.5 - 160, topBarY, 150, 36, `ITEMS: ${settings.itemsOn ? 'ON' : 'OFF'}`, '#1e293b', '#10b981', () => {
+                px += pillW + 10;
+
+                drawButton(px, barY, pillW, 32, `CPU LVL: ${settings.cpuLevel}`, '#1e293b', '#ef4444', () => {
+                    settings.cpuLevel = (settings.cpuLevel % 9) + 1;
+                });
+                px += pillW + 10;
+
+                drawButton(px, barY, pillW, 32, `ITEMS: ${settings.itemsOn ? 'ON' : 'OFF'}`, '#1e293b', '#10b981', () => {
                     settings.itemsOn = !settings.itemsOn;
                 });
-                drawButton(W * 0.5 + 5, topBarY, 155, 36, `OPP: ${FIGHTERS[settings.p2FighterIdx].name}`, '#1e293b', '#38bdf8', () => {
+                px += pillW + 10;
+
+                drawButton(px, barY, pillW, 32, `CPU: ${FIGHTERS[settings.p2FighterIdx].name}`, '#1e293b', '#3b82f6', () => {
                     settings.p2FighterIdx = (settings.p2FighterIdx + 1) % FIGHTERS.length;
                 });
-                if (settings.mode === '1P') {
-                    drawButton(W * 0.5 + 175, topBarY, 150, 36, `CPU LVL: ${settings.cpuLevel}`, '#1e293b', '#f97316', () => {
-                        settings.cpuLevel = (settings.cpuLevel % 9) + 1;
-                    });
-                }
 
+                // 7 Fighter Cards (Single Row on Wide Screens, 4+3 Grid on Compact Screens)
                 const numFighters = FIGHTERS.length;
-                const cardGap = 14;
-                const cardW = Math.min(198, (W - 60 - cardGap * (numFighters - 1)) / numFighters);
-                const cardH = 265;
-                const totalW = cardW * numFighters + cardGap * (numFighters - 1);
-                const startX = W * 0.5 - totalW * 0.5;
-                const cardY = 136;
+                const useTwoRows = W < 1140;
+                const cardGap = 12;
+                const cardW = useTwoRows
+                    ? Math.min(195, (W - 60 - cardGap * 3) / 4)
+                    : Math.min(176, (W - 50 - cardGap * (numFighters - 1)) / numFighters);
+                const cardH = useTwoRows ? 195 : 265;
+                const baseStartY = useTwoRows ? 124 : 136;
 
                 FIGHTERS.forEach((f, idx) => {
-                    const cx = startX + idx * (cardW + cardGap);
+                    const row = useTwoRows && idx >= 4 ? 1 : 0;
+                    const col = useTwoRows && idx >= 4 ? idx - 4 : idx;
+                    const rowCount = useTwoRows ? (row === 0 ? 4 : numFighters - 4) : numFighters;
+                    const rowTotalW = cardW * rowCount + cardGap * (rowCount - 1);
+                    const rowStartX = W * 0.5 - rowTotalW * 0.5;
+                    const cx = rowStartX + col * (cardW + cardGap);
+                    const cardY = baseStartY + row * (cardH + 12);
                     const isP1 = settings.p1FighterIdx === idx;
                     const isP2 = settings.p2FighterIdx === idx;
 
                     ctx.save();
                     ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-                    ctx.strokeStyle = isP1 ? '#ef4444' : (isP2 ? '#3b82f6' : 'rgba(255,255,255,0.22)');
+                    ctx.strokeStyle = isP1 ? '#ef4444' : (isP2 ? '#3b82f6' : 'rgba(255,255,255,0.25)');
                     ctx.lineWidth = (isP1 || isP2) ? 4 : 2;
                     ctx.beginPath();
                     ctx.roundRect(cx, cardY, cardW, cardH, 14);
                     ctx.fill();
                     ctx.stroke();
 
-                    drawMiniFighterPreview(f, cx + cardW * 0.5, cardY + 95, t, 1);
+                    drawMiniFighterPreview(f, cx + cardW * 0.5, cardY + (useTwoRows ? 76 : 95), t, 1);
 
                     ctx.textAlign = 'center';
-                    ctx.font = '700 20px "Black Ops One", sans-serif';
+                    ctx.font = `700 ${useTwoRows ? 18 : 20}px "Black Ops One", sans-serif`;
                     ctx.fillStyle = f.color;
-                    ctx.fillText(f.name, cx + cardW * 0.5, cardY + 124);
+                    ctx.fillText(f.name, cx + cardW * 0.5, cardY + (useTwoRows ? 102 : 125));
 
-                    ctx.font = '600 11px "Chakra Petch", sans-serif';
-                    ctx.fillStyle = '#94a3b8';
-                    ctx.fillText(f.title, cx + cardW * 0.5, cardY + 142);
-
-                    const statKeys = Object.keys(f.stats);
-                    statKeys.forEach((sk, sIdx) => {
-                        const sy = cardY + 165 + sIdx * 20;
-                        ctx.textAlign = 'left';
-                        ctx.fillStyle = '#cbd5e1';
+                    if (!useTwoRows) {
                         ctx.font = '600 11px "Chakra Petch", sans-serif';
-                        ctx.fillText(sk, cx + 10, sy);
+                        ctx.fillStyle = '#94a3b8';
+                        ctx.fillText(f.title, cx + cardW * 0.5, cardY + 143);
+                    }
 
-                        const barX = cx + 66;
-                        const barW = Math.max(40, cardW - 78);
+                    const statKeys = ['Speed', 'Power', 'Weight', 'Recovery'];
+                    statKeys.forEach((sk, sIdx) => {
+                        const sy = cardY + (useTwoRows ? 114 + sIdx * 17 : 162 + sIdx * 22);
+                        ctx.textAlign = 'left';
+                        ctx.font = '600 10px "Chakra Petch", sans-serif';
+                        ctx.fillStyle = '#cbd5e1';
+                        ctx.fillText(sk.toUpperCase(), cx + 10, sy + 7);
+
+                        const barX = cx + 62;
+                        const barW = cardW - 72;
                         ctx.fillStyle = 'rgba(255,255,255,0.12)';
-                        ctx.fillRect(barX, sy - 8, barW, 7);
-                        ctx.fillStyle = f.color;
-                        ctx.fillRect(barX, sy - 8, barW * (f.stats[sk] / 10), 7);
+                        ctx.fillRect(barX, sy, barW, 7);
+                        ctx.fillStyle = f.accent;
+                        ctx.fillRect(barX, sy, barW * (f.stats[sk] / 10), 7);
                     });
 
                     if (isP1) {
                         ctx.fillStyle = '#ef4444';
                         ctx.beginPath();
-                        ctx.roundRect(cx + 10, cardY + 10, 38, 22, 6);
+                        ctx.roundRect(cx + 8, cardY + 8, 34, 20, 5);
                         ctx.fill();
                         ctx.fillStyle = '#fff';
-                        ctx.font = '700 12px "Chakra Petch", sans-serif';
+                        ctx.font = '700 11px "Chakra Petch", sans-serif';
                         ctx.textAlign = 'center';
-                        ctx.fillText('P1', cx + 29, cardY + 25);
+                        ctx.fillText('P1', cx + 25, cardY + 21);
                     }
-
                     if (isP2) {
                         ctx.fillStyle = '#3b82f6';
                         ctx.beginPath();
-                        ctx.roundRect(cx + cardW - 54, cardY + 10, 44, 22, 6);
+                        ctx.roundRect(cx + cardW - 48, cardY + 8, 40, 20, 5);
                         ctx.fill();
                         ctx.fillStyle = '#fff';
-                        ctx.font = '700 12px "Chakra Petch", sans-serif';
+                        ctx.font = '700 11px "Chakra Petch", sans-serif';
                         ctx.textAlign = 'center';
-                        ctx.fillText(settings.mode === 'TRAINING' ? 'DUMMY' : 'CPU', cx + cardW - 32, cardY + 25);
+                        ctx.fillText(settings.mode === 'TRAINING' ? 'DUMMY' : 'CPU', cx + cardW - 28, cardY + 21);
                     }
 
                     ctx.restore();
@@ -4986,123 +5863,104 @@
                     });
                 });
 
-                // Selected Fighter Moveset Bar
                 const selF = FIGHTERS[settings.p1FighterIdx];
-                ctx.save();
                 ctx.textAlign = 'center';
-                ctx.font = '700 13px "Chakra Petch", sans-serif';
-                ctx.fillStyle = '#38bdf8';
+                ctx.font = '700 14px "Chakra Petch", sans-serif';
+                ctx.fillStyle = '#facc15';
                 ctx.fillText(
-                    `${selF.name} SPECIALS — Neutral: ${selF.neutralSpecName}  |  Side: ${selF.sideSpecName}  |  Up: ${selF.upSpecName}  |  Down: ${selF.downSpecName}  |  ULT: ${selF.finalSmashName}`,
+                    `${selF.name} SPECIALS — N: ${selF.neutralSpecName}  |  S: ${selF.sideSpecName}  |  U: ${selF.upSpecName}  |  D: ${selF.downSpecName}  |  ULT: ${selF.finalSmashName}`,
                     W * 0.5,
-                    cardY + cardH + 28
+                    H - 86
                 );
-                ctx.restore();
 
-                drawButton(W * 0.5 - 245, H - 78, 175, 48, '◀ MAIN MENU', '#334155', '#94a3b8', () => {
+                const footY = H - 68;
+                drawButton(W * 0.5 - 240, footY, 170, 44, '◀ BACK', '#1e293b', '#94a3b8', () => {
                     gameState = 'TITLE';
                 });
-                drawButton(W * 0.5 - 50, H - 78, 295, 48, 'SELECT STAGE ▶', '#ef4444', '#facc15', () => {
+
+                drawButton(W * 0.5 - 50, footY, 290, 44, 'SELECT STAGE ▶', '#059669', '#facc15', () => {
                     gameState = 'STAGE_SELECT';
                 });
-
-                if (justPressed['KeyA'] || justPressed['ArrowLeft']) {
-                    settings.p1FighterIdx = (settings.p1FighterIdx + FIGHTERS.length - 1) % FIGHTERS.length;
-                    sfx.sfxMenuMove();
-                }
-                if (justPressed['KeyD'] || justPressed['ArrowRight']) {
-                    settings.p1FighterIdx = (settings.p1FighterIdx + 1) % FIGHTERS.length;
-                    sfx.sfxMenuMove();
-                }
-                if (justPressed['Enter'] || justPressed['Space']) {
-                    sfx.sfxMenuSelect();
-                    gameState = 'STAGE_SELECT';
-                }
             }
 
             function renderStageSelect(t) {
                 clickableRegions = [];
-                const activeStage = STAGES[settings.stageIdx];
-                drawStageBackground(activeStage, t);
-                ctx.fillStyle = 'rgba(7, 9, 19, 0.72)';
+                drawStageBackground(STAGES[settings.stageIdx], t);
+                ctx.fillStyle = 'rgba(7, 9, 19, 0.78)';
                 ctx.fillRect(0, 0, W, H);
 
                 ctx.textAlign = 'center';
-                ctx.font = '700 40px "Black Ops One", sans-serif';
+                ctx.font = '700 36px "Black Ops One", sans-serif';
                 ctx.fillStyle = '#facc15';
-                ctx.fillText('SELECT BATTLE ARENA', W * 0.5, 68);
+                ctx.fillText('CHOOSE YOUR BATTLEFIELD', W * 0.5, 56);
 
-                const cardW = Math.min(280, (W - 80) / 3);
-                const cardH = 240;
-                const totalW = cardW * 3 + 22 * 2;
-                const startX = W * 0.5 - totalW * 0.5;
-                const cardY = 120;
+                const cardW = Math.min(280, (W - 90) / 3);
+                const cardH = 260;
+                const gap = 22;
+                const startX = W * 0.5 - (cardW * 3 + gap * 2) * 0.5;
+                const cardY = 110;
 
                 STAGES.forEach((st, idx) => {
-                    const cx = startX + idx * (cardW + 22);
+                    const cx = startX + idx * (cardW + gap);
                     const selected = settings.stageIdx === idx;
 
                     ctx.save();
                     ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-                    ctx.strokeStyle = selected ? '#facc15' : 'rgba(255,255,255,0.22)';
+                    ctx.strokeStyle = selected ? '#facc15' : 'rgba(255,255,255,0.25)';
                     ctx.lineWidth = selected ? 4 : 2;
                     ctx.beginPath();
                     ctx.roundRect(cx, cardY, cardW, cardH, 14);
                     ctx.fill();
                     ctx.stroke();
 
-                    const miniGrad = ctx.createLinearGradient(0, cardY + 14, 0, cardY + 145);
-                    miniGrad.addColorStop(0, st.skyTop);
-                    miniGrad.addColorStop(1, st.skyBot);
-                    ctx.fillStyle = miniGrad;
-                    ctx.beginPath();
-                    ctx.roundRect(cx + 14, cardY + 14, cardW - 28, 130, 8);
-                    ctx.fill();
+                    // Mini Stage Preview Box
+                    const prevX = cx + 16;
+                    const prevY = cardY + 18;
+                    const prevW = cardW - 32;
+                    const prevH = 135;
 
-                    ctx.fillStyle = st.themeColor;
+                    const sGrad = ctx.createLinearGradient(0, prevY, 0, prevY + prevH);
+                    sGrad.addColorStop(0, st.skyTop);
+                    sGrad.addColorStop(1, st.skyBot);
+                    ctx.fillStyle = sGrad;
+                    ctx.fillRect(prevX, prevY, prevW, prevH);
+
                     for (const p of st.platforms) {
-                        const px = cx + cardW * 0.5 + p.x * 0.24;
-                        const py = cardY + 95 + p.y * 0.24;
-                        const pw = p.w * 0.24;
-                        ctx.fillRect(px, py, pw, p.type === 'solid' ? 14 : 5);
+                        const px = prevX + prevW * 0.5 + p.x * 0.28;
+                        const py = prevY + prevH * 0.58 + p.y * 0.28;
+                        const pw = p.w * 0.28;
+                        const ph = Math.max(4, p.h * 0.28);
+                        ctx.fillStyle = p.type === 'solid' ? st.themeColor : st.accentColor;
+                        ctx.fillRect(px, py, pw, ph);
                     }
 
-                    ctx.fillStyle = '#ffffff';
-                    ctx.font = '700 20px "Black Ops One", sans-serif';
                     ctx.textAlign = 'center';
-                    ctx.fillText(st.name, cx + cardW * 0.5, cardY + 178);
+                    ctx.font = '700 20px "Black Ops One", sans-serif';
+                    ctx.fillStyle = st.themeColor;
+                    ctx.fillText(st.name, cx + cardW * 0.5, cardY + 185);
 
+                    ctx.font = '600 12px "Chakra Petch", sans-serif';
                     ctx.fillStyle = '#cbd5e1';
-                    ctx.font = '600 13px "Chakra Petch", sans-serif';
-                    ctx.fillText(st.subtitle, cx + cardW * 0.5, cardY + 202);
+                    ctx.fillText(st.subtitle, cx + cardW * 0.5, cardY + 210);
+
                     ctx.restore();
 
                     clickableRegions.push({
                         x: cx, y: cardY, w: cardW, h: cardH,
-                        onClick: () => { settings.stageIdx = idx; }
+                        onClick: () => {
+                            settings.stageIdx = idx;
+                        }
                     });
                 });
 
-                drawButton(W * 0.5 - 245, H - 84, 170, 50, '◀ FIGHTERS', '#334155', '#94a3b8', () => {
+                const footY = H - 72;
+                drawButton(W * 0.5 - 240, footY, 170, 48, '◀ FIGHTERS', '#1e293b', '#94a3b8', () => {
                     gameState = 'CHAR_SELECT';
                 });
-                const launchLabel = settings.mode === 'TRAINING' ? '🎯 ENTER TRAINING!' : '🔥 FIGHT! (START)';
-                drawButton(W * 0.5 - 50, H - 84, 295, 50, launchLabel, settings.mode === 'TRAINING' ? '#059669' : '#ef4444', '#facc15', () => {
+
+                drawButton(W * 0.5 - 50, footY, 290, 48, '⚔ READY TO FIGHT!', '#ef4444', '#facc15', () => {
                     startMatch();
                 });
-
-                if (justPressed['ArrowLeft'] || justPressed['KeyA']) {
-                    settings.stageIdx = (settings.stageIdx + 2) % 3;
-                    sfx.sfxMenuMove();
-                }
-                if (justPressed['ArrowRight'] || justPressed['KeyD']) {
-                    settings.stageIdx = (settings.stageIdx + 1) % 3;
-                    sfx.sfxMenuMove();
-                }
-                if (justPressed['Enter'] || justPressed['Space']) {
-                    sfx.sfxMenuSelect();
-                    startMatch();
-                }
             }
 
             function renderResultsScreen(t) {
@@ -5113,117 +5971,99 @@
 
                 const win = winnerFighter || fighters[0];
                 ctx.textAlign = 'center';
-                ctx.font = '700 48px "Black Ops One", sans-serif';
+                ctx.font = '700 46px "Black Ops One", sans-serif';
                 ctx.fillStyle = '#facc15';
-                const winHeadline = settings.mode === '2P'
-                    ? `${win.customName} (${win.def.name}) WINS!`
-                    : `${win.badge} (${win.def.name}) WINS!`;
-                ctx.fillText(winHeadline, W * 0.5, 76);
+                const winTitle = settings.mode === '2P' ? `${win.customName} (${win.def.name}) WINS!` : `${win.def.name} WINS!`;
+                ctx.fillText(winTitle, W * 0.5, 68);
 
-                const cardW = Math.min(310, (W - 80) / 2);
+                const cardW = Math.min(310, (W - 70) / 2);
                 const cardH = 260;
-                const startX = W * 0.5 - (cardW * 2 + 28) * 0.5;
-                const cardY = 120;
+                const gap = 28;
+                const startX = W * 0.5 - (cardW * 2 + gap) * 0.5;
+                const cardY = 104;
 
                 fighters.forEach((f, idx) => {
-                    const cx = startX + idx * (cardW + 28);
-                    const isWinner = f === win;
+                    const cx = startX + idx * (cardW + gap);
+                    const isWin = f === win;
 
                     ctx.save();
                     ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-                    ctx.strokeStyle = isWinner ? '#facc15' : f.badgeColor;
-                    ctx.lineWidth = isWinner ? 4 : 2;
+                    ctx.strokeStyle = isWin ? '#facc15' : '#475569';
+                    ctx.lineWidth = isWin ? 4 : 2;
                     ctx.beginPath();
-                    ctx.roundRect(cx, cardY, cardW, cardH, 14);
+                    ctx.roundRect(cx, cardY, cardW, cardH, 16);
                     ctx.fill();
                     ctx.stroke();
 
-                    ctx.fillStyle = isWinner ? '#facc15' : '#94a3b8';
-                    ctx.font = '700 18px "Black Ops One", sans-serif';
-                    ctx.fillText(isWinner ? '★ CHAMPION ★' : 'RUNNER-UP', cx + cardW * 0.5, cardY + 34);
+                    drawMiniFighterPreview(f.def, cx + cardW * 0.5, cardY + 95, t, 1);
 
-                    ctx.fillStyle = '#ffffff';
-                    ctx.font = '700 24px "Chakra Petch", sans-serif';
-                    const resTitle = settings.mode === '2P' ? `${f.customName} — ${f.def.name}` : `${f.badge} — ${f.def.name}`;
-                    ctx.fillText(resTitle, cx + cardW * 0.5, cardY + 70);
+                    ctx.textAlign = 'center';
+                    ctx.font = '700 22px "Black Ops One", sans-serif';
+                    ctx.fillStyle = f.def.color;
+                    ctx.fillText(`${settings.mode === '2P' ? f.customName : f.badge} • ${f.def.name}`, cx + cardW * 0.5, cardY + 128);
 
-                    const rows = [
-                        ['KOs Scored', f.kos],
-                        ['Falls', f.falls],
-                        ['Damage Dealt', `${Math.round(f.damageDealt)}%`],
-                        ['Peak Damage Taken', `${f.peakDamage}%`]
-                    ];
-                    rows.forEach((r, rIdx) => {
-                        const ry = cardY + 115 + rIdx * 34;
-                        ctx.textAlign = 'left';
-                        ctx.fillStyle = '#cbd5e1';
-                        ctx.font = '600 16px "Chakra Petch", sans-serif';
-                        ctx.fillText(r[0], cx + 26, ry);
+                    ctx.font = '700 15px "Chakra Petch", sans-serif';
+                    ctx.fillStyle = '#e2e8f0';
+                    ctx.fillText(`KOs: ${f.kos}   |   FALLS: ${f.falls}`, cx + cardW * 0.5, cardY + 162);
+                    ctx.fillText(`DAMAGE DEALT: ${Math.round(f.damageDealt)}%`, cx + cardW * 0.5, cardY + 190);
+                    ctx.fillText(`PEAK DAMAGE: ${f.peakDamage}%`, cx + cardW * 0.5, cardY + 218);
 
-                        ctx.textAlign = 'right';
-                        ctx.fillStyle = '#facc15';
-                        ctx.font = '700 18px "Chakra Petch", sans-serif';
-                        ctx.fillText(String(r[1]), cx + cardW - 26, ry);
-                    });
                     ctx.restore();
                 });
 
-                if (settings.mode === '2P') {
-                    drawButton(W * 0.5 - 245, H - 84, 225, 50, '↻ INSTANT REMATCH', '#ef4444', '#facc15', () => {
+                const footY = H - 72;
+                const isHostOrLocal = lobbyState.type === 'LOCAL' || lobbyState.role === 'HOST';
+
+                if (isHostOrLocal) {
+                    drawButton(W * 0.5 - 230, footY, 210, 48, '↻ REMATCH', '#059669', '#6ee7b7', () => {
                         startMatch();
-                    });
-                    drawButton(W * 0.5 + 20, H - 84, 225, 50, '👥 RETURN TO 2P LOBBY', '#2563eb', '#38bdf8', () => {
-                        lobbyState.p1Ready = false;
-                        lobbyState.p2Ready = false;
-                        if (lobbyState.type === 'ONLINE') {
-                            pushLobbyUpdate({ status: 'LOBBY', p1Ready: false, p2Ready: false });
-                        }
-                        gameState = 'LOBBY';
-                    });
-                } else {
-                    drawButton(W * 0.5 - 230, H - 84, 210, 50, '↻ REMATCH', '#ef4444', '#facc15', () => {
-                        startMatch();
-                    });
-                    drawButton(W * 0.5 + 20, H - 84, 210, 50, 'CHANGE FIGHTER', '#1e293b', '#38bdf8', () => {
-                        gameState = 'CHAR_SELECT';
                     });
                 }
 
-                if (justPressed['Enter'] || justPressed['Space']) {
-                    sfx.sfxMenuSelect();
-                    startMatch();
-                }
+                drawButton(isHostOrLocal ? W * 0.5 + 20 : W * 0.5 - 110, footY, 220, 48,
+                    settings.mode === '2P' ? '◀ RETURN TO LOBBY' : '◀ CHARACTER SELECT',
+                    '#2563eb', '#93c5fd', () => {
+                        if (settings.mode === '2P') {
+                            lobbyState.p1Ready = false;
+                            lobbyState.p2Ready = false;
+                            pushLobbyUpdate({ status: 'LOBBY' });
+                            gameState = 'LOBBY';
+                        } else {
+                            gameState = 'CHAR_SELECT';
+                        }
+                    });
             }
 
             // ==========================================================================
-            // 12. MAIN GAME LOOP
+            // 12. MAIN ANIMATION LOOP
             // ==========================================================================
-            let globalTick = 0;
+            let frameTick = 0;
 
             function mainLoop() {
-                globalTick++;
-                ctx.clearRect(0, 0, W, H);
+                frameTick++;
 
                 if (gameState === 'TITLE') {
-                    renderTitleScreen(globalTick);
+                    btnTrainMenu.style.display = 'none';
+                    renderTitleScreen(frameTick);
                 } else if (gameState === 'LOBBY') {
-                    renderLobbyScreen(globalTick);
+                    btnTrainMenu.style.display = 'none';
+                    renderLobbyScreen(frameTick);
                 } else if (gameState === 'CHAR_SELECT') {
-                    syncLobbyHtmlInputs(false);
-                    renderCharacterSelect(globalTick);
+                    btnTrainMenu.style.display = 'none';
+                    renderCharacterSelect(frameTick);
                 } else if (gameState === 'STAGE_SELECT') {
-                    syncLobbyHtmlInputs(false);
-                    renderStageSelect(globalTick);
+                    btnTrainMenu.style.display = 'none';
+                    renderStageSelect(frameTick);
                 } else if (gameState === 'BATTLE' || gameState === 'PAUSED') {
-                    syncLobbyHtmlInputs(false);
                     if (gameState === 'BATTLE') {
                         updateBattle();
                     }
+
                     const stage = STAGES[settings.stageIdx];
-                    drawStageBackground(stage, matchTimer);
+                    drawStageBackground(stage, frameTick);
 
                     ctx.save();
-                    ctx.translate(W * 0.5 + camera.shakeX, H * 0.55 + camera.shakeY);
+                    ctx.translate(W * 0.5 + camera.shakeX, H * 0.52 + camera.shakeY);
                     ctx.scale(camera.zoom, camera.zoom);
                     ctx.translate(-camera.x, -camera.y);
 
@@ -5232,21 +6072,24 @@
                     for (const f of fighters) {
                         drawFighter(f);
                     }
-                    drawTrainingWorldOverlays(stage);
                     drawEffectsWorld();
+                    drawTrainingWorldOverlays(stage);
 
                     ctx.restore();
+
                     drawBattleHUD();
                 } else if (gameState === 'RESULTS') {
-                    syncLobbyHtmlInputs(false);
-                    renderResultsScreen(globalTick);
+                    btnTrainMenu.style.display = 'none';
+                    renderResultsScreen(frameTick);
                 }
 
                 clearJustPressed();
                 requestAnimationFrame(mainLoop);
             }
 
-            requestAnimationFrame(mainLoop);
+            window.onload = function () {
+                mainLoop();
+            };
         })();
     </script>
 </body>
