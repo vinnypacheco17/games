@@ -413,6 +413,7 @@
                     p1Ready: lobbyState.p1Ready,
                     p2Ready: lobbyState.p2Ready,
                     p2Joined: lobbyState.p2Joined,
+                    boss: settings.bossFight || null,
                     stageIdx: settings.stageIdx,
                     stocks: settings.stocks,
                     itemsOn: settings.itemsOn,
@@ -444,6 +445,7 @@
                 }
 
                 if (data.type === 'HOST_LOBBY_SYNC' && lobbyState.role === 'GUEST') {
+                    settings.bossFight = fixBoss(data.boss || null);
                     if (typeof data.p1Name === 'string') lobbyState.p1Name = data.p1Name;
                     if (typeof data.p1FighterIdx === 'number') settings.p1FighterIdx = data.p1FighterIdx;
                     if (typeof data.p1Ready === 'boolean') lobbyState.p1Ready = data.p1Ready;
@@ -480,6 +482,7 @@
                 }
 
                 if (data.type === 'START_BATTLE' && lobbyState.role === 'GUEST' && gameState === 'LOBBY') {
+                    settings.bossFight = fixBoss(data.boss || null);
                     syncLobbyHtmlInputs(false);
                     settings.mode = '2P';
                     startMatch(true);
@@ -522,6 +525,7 @@
 
                 if (data.type === 'BATTLE_SNAPSHOT' && lobbyState.role === 'GUEST' && data.snap) {
                     if (gameState === 'LOBBY') {
+                        settings.bossFight = fixBoss(data.snap.bf || null);
                         syncLobbyHtmlInputs(false);
                         settings.mode = '2P';
                         startMatch(true);
@@ -830,7 +834,8 @@
                 if (lobbyState.type !== 'ONLINE' || lobbyState.roomStatus !== 'ACTIVE') return;
                 if (lobbyState.role === 'HOST') {
                     if (patch.status === 'BATTLE') {
-                        sendPeerPacket({ type: 'START_BATTLE' });
+                        broadcastHostLobbyState();
+                        sendPeerPacket({ type: 'START_BATTLE', boss: settings.bossFight || null });
                     } else if (patch.status === 'LOBBY') {
                         sendPeerPacket({ type: 'RETURN_LOBBY' });
                     } else {
@@ -850,6 +855,10 @@
                     cd: countdownTimer,
                     ge: gameEndTimer,
                     winIdx: winnerFighter ? winnerFighter.index : -1,
+                    bf: settings.bossFight || null,
+                    js: jumpscare ? { id: jumpscare.id, age: frameTick - jumpscare.t0 } : null,
+                    vc: victoryCut ? { id: victoryCut.id, age: frameTick - victoryCut.t0, bid: victoryCut.def.id, fresh: victoryCut.fresh } : null,
+                    cuts: worldCuts.map(c => ({ x: Math.round(c.x), y: Math.round(c.y), a: c.ang, age: frameTick - c.t0, b: c.big || 1 })),
                     fighters: fighters.map(f => ({
                         x: Math.round(f.x * 10) / 10,
                         y: Math.round(f.y * 10) / 10,
@@ -883,7 +892,15 @@
                         falls: f.falls,
                         dealt: Math.round(f.damageDealt),
                         peak: f.peakDamage,
-                        so: f.soul | 0
+                        so: f.soul | 0,
+                        ac: f.adaptCat || '',
+                        abi: f.adaptBy ? f.adaptBy.index : -1,
+                        ubi: f.ultProofBy ? f.ultProofBy.index : -1,
+                        aai: f.adaptAllBy ? f.adaptAllBy.index : -1,
+                        up: f.ultProof ? 1 : 0,
+                        aa: f.adaptAllTimer || 0,
+                        sp: Math.round((f.spin || 0) * 100) / 100,
+                        spt: Math.round((f.spinTarget || 0) * 100) / 100
                     })),
                     projs: projectiles.slice(0, 16).map(p => ({
                         x: Math.round(p.x),
@@ -970,7 +987,37 @@
                         f.damageDealt = sf.dealt;
                         f.peakDamage = sf.peak;
                         if (sf.so !== undefined) f.soul = sf.so;
+                        if (sf.spt !== undefined) {
+                            if (sf.spt > (f.spinTarget || 0) + 0.1) mahoAdaptSound(Math.max(1, Math.round((sf.spt - (f.spinTarget || 0)) / (Math.PI * 2))), true);
+                            f.spinTarget = sf.spt;
+                            f.spin = sf.sp;
+                            f.adaptCat = sf.ac || null;
+                            f.adaptBy = sf.abi >= 0 ? fighters[sf.abi] : null;
+                            f.ultProofBy = sf.ubi >= 0 ? fighters[sf.ubi] : null;
+                            f.adaptAllBy = sf.aai >= 0 ? fighters[sf.aai] : null;
+                            f.ultProof = !!sf.up;
+                            f.adaptAllTimer = sf.aa || 0;
+                        }
+                        if (f.isBoss && f.stocks <= 0 && !f._bossDone) { f._bossDone = true; _guestFresh = unlockBoss(f.def.id); showToast(_guestFresh ? (f.def.name + ' UNLOCKED!') : (f.def.name + ' defeated again!')); }
                     });
+                }
+
+                if (snap.vc && snap.vc.id !== _lastVcId) {
+                    _lastVcId = snap.vc.id;
+                    const vdef = FIGHTERS.find(x => x.id === snap.vc.bid);
+                    if (vdef) {
+                        victoryCut = { id: snap.vc.id, t0: frameTick - snap.vc.age, def: vdef, fresh: _guestFresh !== undefined ? _guestFresh : snap.vc.fresh };
+                        sfx.sfxGameEnd(); sfx.sfxJackpot();
+                    }
+                }
+                if (snap.js && snap.js.id !== _lastJsId) {
+                    _lastJsId = snap.js.id;
+                    jumpscare = { id: snap.js.id, t0: frameTick - snap.js.age, dur: 84 };
+                    exeScreamSound();
+                }
+                if (Array.isArray(snap.cuts)) {
+                    worldCuts.length = 0;
+                    snap.cuts.forEach(c => worldCuts.push({ x: c.x, y: c.y, ang: c.a, t0: frameTick - c.age, hit: true, big: c.b }));
                 }
 
                 if (Array.isArray(snap.projs)) {
@@ -1917,6 +1964,26 @@
                     abilityName: 'Infection Burst', dashMoveName: 'Chained Lunge', neutralSpecName: 'Soul Daggers', sideSpecName: 'Lunge',
                     upSpecName: 'Soul Pillars', downSpecName: 'Parry', finalSmashName: 'INFECTION UNBOUND',
                     homeStage: 'northern_cave'
+                },
+                {
+                    id: 'mahoraga', name: 'MAHORAGA', title: 'The Divine General', boss: true,
+                    color: '#e5e7eb', accent: '#d4a72c', dark: '#1f2a2a',
+                    speed: 6.6, airSpeed: 5.6, jumpForce: 16.0, doubleJumpForce: 14.0, maxJumps: 2,
+                    gravity: 0.74, fastFallSpeed: 18.2, weight: 1.45, width: 60, height: 112,
+                    stats: { Speed: 5, Power: 10, Weight: 10, Recovery: 6 },
+                    abilityName: 'Adaptation', dashMoveName: 'Sword of Extermination', neutralSpecName: 'Divine Slice', sideSpecName: 'Divine Flurry',
+                    upSpecName: 'Divine Leap', downSpecName: 'Adaptive Counter', finalSmashName: 'WORLD CUTTING SLASH',
+                    homeStage: 'divine_court'
+                },
+                {
+                    id: 'sonicexe', name: 'SUPER SONIC.EXE', title: 'Endless Hunger', boss: true,
+                    color: '#facc15', accent: '#ef4444', dark: '#3b2a05',
+                    speed: 9.4, airSpeed: 7.6, jumpForce: 16.8, doubleJumpForce: 15.2, maxJumps: 2,
+                    gravity: 0.66, fastFallSpeed: 18.0, weight: 1.1, width: 40, height: 78,
+                    stats: { Speed: 10, Power: 8, Weight: 5, Recovery: 8 },
+                    abilityName: 'Super Surge', dashMoveName: 'Spin Dash', neutralSpecName: 'Coin Toss', sideSpecName: 'Hunger Dive',
+                    upSpecName: 'Spin Chase', downSpecName: 'Ground Pound', finalSmashName: 'NO ESCAPE',
+                    homeStage: 'netherrealm_pit'
                 }
             ];
 
@@ -2103,6 +2170,23 @@
                         { x: 130, y: 14, w: 156, h: 12, type: 'pass' },
                         { x: -66, y: -104, w: 132, h: 12, type: 'pass' }
                     ]
+                },
+                {
+                    id: 'divine_court',
+                    name: 'SHRINE OF THE DIVINE GENERAL',
+                    subtitle: 'Eight-Handled Sanctuary \u2014 The Wheel Never Stops Turning',
+                    skyTop: '#01060c',
+                    skyBot: '#04150f',
+                    themeColor: '#38bdf8',
+                    accentColor: '#22c55e',
+                    blastZone: { left: -1000, right: 1000, top: -700, bottom: 560 },
+                    platforms: [
+                        { x: -420, y: 130, w: 840, h: 50, type: 'solid' },
+                        { x: -330, y: 20, w: 150, h: 12, type: 'pass' },
+                        { x: 180, y: 20, w: 150, h: 12, type: 'pass' },
+                        { x: -75, y: -60, w: 150, h: 12, type: 'pass' },
+                        { x: -150, y: -150, w: 300, h: 12, type: 'pass' }
+                    ]
                 }
             ];
 
@@ -2202,6 +2286,7 @@
 
             window.addEventListener('keydown', (e) => {
                 sfx.init();
+                csMouse.active = false;
 
                 if (isTypingInInput()) {
                     if (e.code === 'Escape') {
@@ -2246,6 +2331,9 @@
                         sfx.sfxMenuMove();
                     } else if (gameState === 'BATTLE' || gameState === 'PAUSED') {
                         togglePause();
+                    } else if (gameState === 'BOSS_SELECT') {
+                        gameState = 'TITLE';
+                        sfx.sfxMenuMove();
                     } else if (gameState === 'LOBBY') {
                         if (lobbyState.type === 'ONLINE') cleanupOnlineRoom();
                         syncLobbyHtmlInputs(false);
@@ -2262,7 +2350,7 @@
                     const csKey = pickingCPU ? 'p2FighterIdx' : 'p1FighterIdx';
                     const csStep = (d) => {
                         if (pickingCPU) settings.p2Random = false;
-                        settings[csKey] = (settings[csKey] + d + FIGHTERS.length * 4) % FIGHTERS.length;
+                        settings[csKey] = (settings[csKey] + d + rosterLen() * 4) % rosterLen();
                         sfx.sfxMenuMove();
                     };
                     if (e.code === 'ArrowRight' || e.code === 'KeyD') {
@@ -2284,7 +2372,7 @@
                         sfx.sfxMenuMove();
                         e.preventDefault();
                     } else if (e.code === 'KeyR') {
-                        if (pickingCPU) { settings.p2Random = true; pickingCPU = false; } else { settings.p1FighterIdx = Math.floor(Math.random() * FIGHTERS.length); }
+                        if (pickingCPU) { settings.p2Random = true; pickingCPU = false; } else { settings.p1FighterIdx = Math.floor(Math.random() * rosterLen()); }
                         sfx.sfxMenuSelect();
                     } else if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyJ') {
                         sfx.sfxMenuSelect();
@@ -2704,6 +2792,7 @@
             class Fighter {
                 constructor(index, fighterDef, x, y, isCPU = false, customName = null) {
                     this.index = index;
+                    this.team = index;
                     this.def = fighterDef;
                     this.isCPU = isCPU;
                     this.badge = index === 0 ? 'P1' : (isCPU ? 'CPU' : 'P2');
@@ -2817,7 +2906,7 @@
                     this.invulnTimer = 135;
                     this.shieldHP = 100;
                     this.shieldBroken = false;
-                    this.abilityCharge = 100;
+                    this.abilityCharge = this.def.id === 'mahoraga' ? 0 : 100;
                     this.counterActive = false;
                     this.superArmor = false;
                     this.heldItem = null;
@@ -2845,7 +2934,7 @@
                 }
 
                 updateAI(stage) {
-                    const target = fighters.find(f => f !== this && f.stocks > 0) || fighters[0];
+                    const target = foeOf(this) || fighters[0];
                     if (!target) return { left: false, right: false, up: false, down: false };
 
                     if (settings.mode === 'TRAINING' && this.index === 1) {
@@ -2879,7 +2968,7 @@
                         }
                     }
 
-                    const lvl = settings.mode === 'TRAINING' ? 7 : settings.cpuLevel;
+                    const lvl = this.isBoss ? 9 : (settings.mode === 'TRAINING' ? 7 : settings.cpuLevel);
                     const reactionInterval = Math.max(4, 22 - lvl * 2);
                     this.aiTimer++;
 
@@ -3008,10 +3097,11 @@
 
                 activateSignatureAbility() {
                     if (this.abilityCharge < 100) return;
+                    if (this.def.id === 'mahoraga' && this.abilityLock > 0) return;
                     this.abilityCharge = 0;
                     const id = this.def.id;
                     const f = this.facing;
-                    const target = fighters.find(t => t !== this && t.stocks > 0);
+                    const target = foeOf(this);
 
                     if (id === 'vanguard') {
                         sfx.sfxFinalSmash();
@@ -3077,7 +3167,7 @@
                         spawnParticles(this.x, this.y - 36, 28, '#a5f3fc', 3, 11, 22, 4);
                         addTextPopup(this.x, this.y - 92, 'IMAGINATION!', '#f9a8d4');
                         for (const tgt of fighters) {
-                            if (tgt === this || tgt.stocks <= 0) continue;
+                            if (tgt === this || tgt.team === this.team || tgt.stocks <= 0) continue;
                             if (Math.hypot(tgt.x - this.x, (tgt.y - 36) - (this.y - 36)) < 130) {
                                 applyHit(this, tgt, {
                                     damage: 8, baseKB: 8.0, kbGrowth: 0.07, angle: 1.2, heavy: true
@@ -3107,7 +3197,7 @@
                         spawnParticles(this.x, this.y - 50, 34, '#fb923c', 3, 13, 24, 4);
                         audioCue(this.x, this.y - 130, 'INFECTION BURST', '#fb923c', 3);
                         for (const tgt of fighters) {
-                            if (tgt === this || tgt.stocks <= 0) continue;
+                            if (tgt === this || tgt.team === this.team || tgt.stocks <= 0) continue;
                             if (Math.abs(tgt.x - this.x) < 400 && Math.abs(tgt.y - this.y) < 230) {
                                 applyHit(this, tgt, { damage: 12, baseKB: 10, kbGrowth: 0.105, angle: 0.8, heavy: true });
                             }
@@ -3184,7 +3274,7 @@
                         spawnParticles(this.x, this.y - 36, 26, '#fbcfe8', 3, 11, 22, 4.2);
                         addTextPopup(this.x, this.y - 96, 'WUMBOLOGY!', '#f9a8d4');
                         for (const tgt of fighters) {
-                            if (tgt === this || tgt.stocks <= 0) continue;
+                            if (tgt === this || tgt.team === this.team || tgt.stocks <= 0) continue;
                             if (Math.hypot(tgt.x - this.x, (tgt.y - 36) - (this.y - 36)) < 145) {
                                 applyHit(this, tgt, {
                                     damage: 9, baseKB: 8.6, kbGrowth: 0.078, angle: 1.22, heavy: true
@@ -3201,7 +3291,7 @@
                         spawnParticles(this.x, this.y - 34, 26, '#fb7185', 3, 10, 20, 5);
                         addTextPopup(this.x, this.y - 88, 'CHAOS BOOST!', '#fb7185');
                         for (const tgt of fighters) {
-                            if (tgt === this || tgt.stocks <= 0) continue;
+                            if (tgt === this || tgt.team === this.team || tgt.stocks <= 0) continue;
                             if (Math.hypot(tgt.x - this.x, (tgt.y - 36) - (this.y - 36)) < 122) {
                                 applyHit(this, tgt, {
                                     damage: 9, baseKB: 8.4, kbGrowth: 0.082, angle: 1.28, heavy: true
@@ -3279,6 +3369,29 @@
                         } else {
                             spawnGasterBlaster(this, this.x + f * 60, this.y - 46, f === 1 ? 0 : Math.PI, 1.1, 10, 14, 8.8, 0.09, 0.48);
                         }
+                    } else if (id === 'sonicexe') {
+                        // SUPER SURGE: golden-black rage, faster and harder hitting
+                        this.valorAuraTimer = 300;
+                        this.damage = Math.max(0, Math.round((this.damage - 8) * 10) / 10);
+                        sfx.sfxJackpot();
+                        spawnShockwave(this.x, this.y - 40, 110, '#facc15', 6, 20);
+                        spawnShockwave(this.x, this.y - 40, 70, '#ef4444', 4, 16);
+                        addTextPopup(this.x, this.y - 100, 'SUPER SURGE!', '#facc15');
+                    } else if (id === 'mahoraga') {
+                        // ADAPTATION: the wheel turns; every move is answered and nullified for a while
+                        this.adaptAllTimer = 360;
+                        this.adaptAllBy = (this.lastHitBy && this.lastHitBy.stocks > 0) ? this.lastHitBy : null;
+                        this.abilityLock = 1200;
+                        mahoAdaptTurn(this, 2, true);
+                        this.adaptWheel = 120;
+                        this.damage = Math.max(0, Math.round((this.damage - 12) * 10) / 10);
+                        this.invulnTimer = Math.max(this.invulnTimer, 20);
+                        sfx.sfxJackpot();
+                        triggerScreenShake(6);
+                        spawnShockwave(this.x, this.y - 60, 130, '#d4a72c', 6, 22);
+                        spawnShockwave(this.x, this.y - 60, 80, '#ffffff', 4, 16);
+                        spawnParticles(this.x, this.y - 60, 24, '#fde68a', 3, 10, 22, 4);
+                        addTextPopup(this.x, this.y - 140, 'ADAPTATION!', '#d4a72c');
                     } else if (id === 'sephiroth') {
                         // OCTASLASH: eight cuts of the Masamune pour out in a single breath
                         this.octaTimer = 44;
@@ -3290,7 +3403,7 @@
                         spawnParticles(this.x, this.y - 44, 20, '#c084fc', 3, 10, 20, 4.4);
                         addTextPopup(this.x, this.y - 88, 'OCTASLASH!', '#c084fc');
                         for (const tgt of fighters) {
-                            if (tgt === this || tgt.stocks <= 0) continue;
+                            if (tgt === this || tgt.team === this.team || tgt.stocks <= 0) continue;
                             const dx = Math.abs(tgt.x - this.x);
                             const dy = Math.abs((tgt.y - 36) - (this.y - 40));
                             if (dx < 138 && dy < 104) {
@@ -3428,7 +3541,7 @@
                     }
 
                     this.animFrame++;
-                    if (this.abilityCharge < 100 && countdownTimer <= 0) {
+                    if (this.abilityCharge < 100 && countdownTimer <= 0 && this.def.id !== 'mahoraga') {
                         this.abilityCharge = Math.min(100, this.abilityCharge + 0.28);
                     }
                     if (this.damageShake > 0) this.damageShake--;
@@ -3441,6 +3554,11 @@
                     if (this.frostTimer > 0) this.frostTimer--;
                     if (this.chaosBoostTimer > 0) this.chaosBoostTimer--;
                     if (this.octaTimer > 0) this.octaTimer--;
+                    if (this.adaptWheel > 0) this.adaptWheel--;
+                    if (this.adaptAllTimer > 0) this.adaptAllTimer--;
+                    if (this.abilityLock > 0) this.abilityLock--;
+                    this.spin = this.spin || 0; this.spinTarget = this.spinTarget || 0;
+                    if (this.spin < this.spinTarget) this.spin = Math.min(this.spinTarget, this.spin + Math.max(0.045, (this.spinTarget - this.spin) * 0.12));
                     if (this.spartanRageAura > 0) this.spartanRageAura--;
                     if (this.sdtAuraTimer > 0) this.sdtAuraTimer--;
                     if (this.smokeStealthTimer > 0) this.smokeStealthTimer--;
@@ -3621,6 +3739,8 @@
                         if (this.state === 'SPECIAL' && this.def.id === 'knight') this.updateKnightSpecialMove(inp);
                         if (this.state === 'SPECIAL' && this.def.id === 'hknight') this.updateHKnightSpecialMove(inp);
                         if (this.state === 'SPECIAL' && this.def.id === 'hornet') this.updateHornetSpecialMove(inp);
+                        if (this.state === 'SPECIAL' && this.def.id === 'mahoraga') this.updateMahoSpecialMove(inp);
+                        if (this.state === 'SPECIAL' && this.def.id === 'sonicexe') this.updateExeSpecialMove(inp);
                         if (this.state === 'ATTACK') { this.pogoCheck(); this.hornetDashUpdate(); this.mjDashUpdate(); }
                         if (this.state === 'SPECIAL' && this.def.id === 'spongebob') this.updateSpongeSpecialMove(inp);
                         if (this.state === 'SPECIAL' && this.def.id === 'patrick') this.updatePatrickSpecialMove(inp);
@@ -4361,6 +4481,8 @@
                     if (id === 'knight') { this.startKnightSpecial(type); return; }
                     if (id === 'hknight') { this.startHKnightSpecial(type); return; }
                     if (id === 'hornet') { this.startHornetSpecial(type); return; }
+                    if (id === 'mahoraga') { this.startMahoSpecial(type); return; }
+                    if (id === 'sonicexe') { this.startExeSpecial(type); return; }
 
                     if (type === 'NEUTRAL_SPECIAL') {
                         this.stateTimer = 17;
@@ -4533,7 +4655,7 @@
                             let caught = null;
                             let bestDist = Infinity;
                             for (const t of fighters) {
-                                if (t === this || t.stocks <= 0) continue;
+                                if (t === this || t.team === this.team || t.stocks <= 0) continue;
                                 if (t.grabbedTimer > 0 || t.state === 'GRABBED') continue;
                                 const dx = t.x - this.x;
                                 const dy = (t.y - t.def.height * 0.5) - (this.y - 34);
@@ -4578,7 +4700,7 @@
                             };
                         } else if (id === 'scorpion') {
                             sfx.sfxHellfire();
-                            const target = fighters.find(f => f !== this && f.stocks > 0);
+                            const target = foeOf(this);
                             spawnParticles(this.x, this.y - 36, 18, '#f97316', 2, 8, 16, 5);
                             if (target) {
                                 this.x = target.x + this.facing * 52;
@@ -4833,7 +4955,7 @@
                             addTextPopup(bX, bY - 128, 'BONE RISE', '#e2e8f0');
                         } else if (id === 'vergil') {
                             sfx.sfxYamatoSlash();
-                            const target = fighters.find(f => f !== this && f.stocks > 0);
+                            const target = foeOf(this);
                             const jx = target ? target.x : this.x + this.facing * 120;
                             const jy = target ? target.y - 38 : this.y - 38;
                             projectiles.push({
@@ -4844,7 +4966,7 @@
                         } else if (id === 'scorpion') {
                             sfx.sfxHellfire();
                             triggerScreenShake(8);
-                            const target = fighters.find(f => f !== this && f.stocks > 0);
+                            const target = foeOf(this);
                             const hx = target ? target.x : this.x + this.facing * 110;
                             const hy = target ? target.y - 24 : this.y - 24;
                             spawnShockwave(hx, hy, 105, '#f97316', 6, 20);
@@ -4864,7 +4986,7 @@
                 updateYugiSpecialMove() {
                     const f = this.facing;
                     const elapsed = this.maxMoveTimer - this.stateTimer;
-                    const foe = fighters.find(t => t !== this && t.stocks > 0);
+                    const foe = foeOf(this);
 
                     if (this.attackType === 'NEUTRAL_SPECIAL') {
                         // Card toss -> flip -> Dark Magician manifests -> staff blast
@@ -5328,6 +5450,310 @@
                         this.activeHitbox = { x: this.x + f * 40, y: this.y - 46, r: 50, damage: 8.5, baseKB: 7.8, kbGrowth: 0.085, angle: 1.15, heavy: true };
                     }
                     if (el >= 22) this.activeHitbox = null;
+                }
+
+
+
+
+                exeHold(tg, ox, oy) {
+                    tg.x = this.x + this.facing * ox;
+                    tg.y = this.y + oy;
+                    tg.vx = 0; tg.vy = 0;
+                    tg.state = 'HITSTUN';
+                    tg.stateTimer = 4;
+                    tg.activeHitbox = null;
+                    tg.grounded = false;
+                }
+
+                startExeSpecial(type) {
+                    const f = this.facing;
+                    this.exePh = 0; this.exeT = 0; this.exeTg = null; this.exeBall = false; this.exeDone = false; this.exeCoin = false;
+                    if (type === 'NEUTRAL_SPECIAL') {
+                        this.stateTimer = 32; this.maxMoveTimer = 32;
+                        this.vx *= 0.2;
+                        addTextPopup(this.x, this.y - 110, 'COIN TOSS', '#facc15');
+                    } else if (type === 'SIDE_SPECIAL') {
+                        this.stateTimer = 70; this.maxMoveTimer = 70;
+                        this.vx = 0;
+                        addTextPopup(this.x, this.y - 110, 'HUNGER DIVE', '#ef4444');
+                    } else if (type === 'UP_SPECIAL') {
+                        const tg = foeOf(this);
+                        this.exeUpChase = !!(tg && tg.y < this.y - 40);
+                        this.stateTimer = this.exeUpChase ? 130 : 30;
+                        this.maxMoveTimer = this.stateTimer;
+                        this.grounded = false;
+                        this.exeBall = true;
+                        sfx.sfxWhoosh();
+                        if (this.exeUpChase) {
+                            this.vy = -6;
+                            addTextPopup(this.x, this.y - 110, 'SPIN CHASE', '#ef4444');
+                        } else {
+                            this.vy = -17; this.vx = f * 3;
+                            addTextPopup(this.x, this.y - 110, 'SPIN JUMP', '#93c5fd');
+                        }
+                    } else {
+                        this.stateTimer = 44; this.maxMoveTimer = 44;
+                        this.vx *= 0.2;
+                        addTextPopup(this.x, this.y - 110, 'GROUND POUND', '#ef4444');
+                    }
+                }
+
+                updateExeSpecialMove(inp) {
+                    const f = this.facing;
+                    const el = this.maxMoveTimer - this.stateTimer;
+                    const t = this.attackType;
+                    if (t === 'NEUTRAL_SPECIAL') {
+                        if (el === 4) { this.exeCoin = true; sfx.playTone(1400, 2200, 0.12, 'triangle', 0.1); }
+                        if (!this.exeDone && el >= 12) {
+                            this.exeDone = true;
+                            this.exeCoin = false;
+                            const tg = foeOf(this);
+                            let ang = f === 1 ? 0 : Math.PI;
+                            if (tg) {
+                                this.facing = tg.x >= this.x ? 1 : -1;
+                                ang = Math.atan2((tg.y - 40) - (this.y - 50), tg.x - (this.x + this.facing * 24));
+                            }
+                            projectiles.push({
+                                owner: this, type: 'exe_coin',
+                                x: this.x + this.facing * 24, y: this.y - 50,
+                                vx: Math.cos(ang) * 18, vy: Math.sin(ang) * 18, radius: 14,
+                                damage: 9, baseKB: 5.8, kbGrowth: 0.06, angle: 0.5,
+                                color: '#facc15', life: 60
+                            });
+                            sfx.sfxSlash();
+                            sfx.playTone(1800, 900, 0.15, 'triangle', 0.08);
+                        }
+                    } else if (t === 'SIDE_SPECIAL') {
+                        this.exeT++;
+                        if (this.exePh === 0) {
+                            this.vx *= 0.5;
+                            if (this.exeT >= 10) {
+                                const tg = foeOf(this);
+                                let dx = f, dy = 0;
+                                if (tg) {
+                                    this.facing = tg.x >= this.x ? 1 : -1;
+                                    dx = tg.x - this.x; dy = (tg.y - 36) - (this.y - 36);
+                                    const d = Math.hypot(dx, dy) || 1; dx /= d; dy /= d;
+                                }
+                                this.exeDir = { x: dx, y: dy };
+                                this.exePh = 1; this.exeT = 0;
+                                sfx.sfxWhoosh();
+                                audioCue(this.x, this.y - 90, 'HUNGRY...', '#ef4444', 2);
+                            }
+                            this.stateTimer = Math.max(this.stateTimer, 30);
+                        } else if (this.exePh === 1) {
+                            this.vx = this.exeDir.x * 17; this.vy = this.exeDir.y * 17;
+                            if (this.exeT % 2 === 0) spawnParticles(this.x, this.y - 36, 2, '#ef4444', 1, 5, 12, 2.4);
+                            for (const o of fighters) {
+                                if (o === this || o.stocks <= 0 || o.team === this.team || o.invulnTimer > 0) continue;
+                                if (Math.hypot(o.x - this.x, (o.y - 36) - (this.y - 36)) < 50) {
+                                    this.exePh = 2; this.exeT = 0; this.exeTg = o;
+                                    this.vx = 0; this.vy = 0;
+                                    sfx.sfxHitLight();
+                                    addTextPopup(this.x, this.y - 100, 'GOTCHA', '#ef4444');
+                                    break;
+                                }
+                            }
+                            if (this.exePh === 1) {
+                                if (this.exeT >= 30) { this.exePh = 3; this.vx *= 0.3; this.vy *= 0.3; this.stateTimer = 16; }
+                                else this.stateTimer = Math.max(this.stateTimer, 12);
+                            }
+                        } else if (this.exePh === 2) {
+                            const o = this.exeTg;
+                            this.vx = 0; this.vy = 0;
+                            this.stateTimer = Math.max(this.stateTimer, 12);
+                            if (!o || o.stocks <= 0) { this.exePh = 3; this.stateTimer = 14; }
+                            else {
+                                this.exeHold(o, 26, 0);
+                                if (this.exeT % 5 === 0) sfx.playTone(260, 120, 0.08, 'square', 0.08);
+                                if (this.exeT >= 16) {
+                                    o.invulnTimer = 0;
+                                    applyHit(this, o, { damage: 15, baseKB: 7, kbGrowth: 0.08, angle: 0.6, heavy: true });
+                                    this.damage = Math.max(0, Math.round((this.damage - 6) * 10) / 10);
+                                    sfx.sfxHitHeavy();
+                                    triggerScreenShake(10);
+                                    spawnParticles(o.x, o.y - 40, 16, '#b91c1c', 3, 9, 20, 3.4);
+                                    audioCue(this.x + f * 20, this.y - 100, 'CHOMP!', '#ef4444', 3);
+                                    this.exePh = 3; this.stateTimer = 16;
+                                }
+                            }
+                        }
+                    } else if (t === 'UP_SPECIAL') {
+                        if (!this.exeUpChase) {
+                            this.activeHitbox = el <= 16 ? { x: this.x, y: this.y - 38, r: 42, damage: 5, baseKB: 5.5, kbGrowth: 0.05, angle: 1.3 } : null;
+                            this.exeBall = el < 20;
+                        } else {
+                            this.exeT++;
+                            const tg = (this.exePh === 0) ? foeOf(this) : this.exeTg;
+                            if (this.exePh === 0) {
+                                this.activeHitbox = null;
+                                if (!tg) { this.exeBall = false; this.exePh = 4; this.stateTimer = 14; return; }
+                                const dx = tg.x - this.x, dy = (tg.y - 36) - (this.y - 36);
+                                const d = Math.hypot(dx, dy) || 1;
+                                this.vx = dx / d * 15; this.vy = dy / d * 15;
+                                this.facing = dx >= 0 ? 1 : -1;
+                                this.stateTimer = Math.max(this.stateTimer, 30);
+                                if (d < 48 && tg.invulnTimer <= 0) {
+                                    this.exePh = 2; this.exeT = 0; this.exeTg = tg; this.exeBall = false;
+                                    this.vx = 0; this.vy = 0;
+                                    sfx.sfxHitLight();
+                                    addTextPopup(this.x, this.y - 100, 'GOTCHA', '#ef4444');
+                                } else if (this.exeT >= 50) {
+                                    this.exeBall = false; this.exePh = 4; this.stateTimer = 16; this.vx *= 0.3; this.vy *= 0.3;
+                                }
+                            } else if (this.exePh === 2) {
+                                this.stateTimer = Math.max(this.stateTimer, 20);
+                                if (!tg || tg.stocks <= 0) { this.exePh = 4; this.stateTimer = 14; return; }
+                                this.exeHold(tg, 18, -26);
+                                this.vx = 0;
+                                if (this.exeT < 14) { this.vy = -10; }
+                                else {
+                                    this.exePh = 3; this.exeT = 0; this.vy = 28;
+                                    sfx.sfxWhoosh();
+                                    audioCue(this.x, this.y - 100, 'SLAM!', '#ef4444', 2);
+                                }
+                            } else if (this.exePh === 3) {
+                                this.stateTimer = Math.max(this.stateTimer, 20);
+                                if (tg && tg.stocks > 0) this.exeHold(tg, 18, -20);
+                                this.vy = Math.max(this.vy, 26);
+                                if (this.grounded || this.exeT > 40) {
+                                    if (tg && tg.stocks > 0) {
+                                        tg.invulnTimer = 0;
+                                        applyHit(this, tg, { damage: 16, baseKB: 9, kbGrowth: 0.1, angle: 1.15, heavy: true });
+                                    }
+                                    sfx.sfxHitHeavy();
+                                    triggerScreenShake(16);
+                                    spawnShockwave(this.x, this.y - 4, 140, '#ef4444', 7, 22);
+                                    spawnParticles(this.x, this.y - 4, 22, '#94a3b8', 4, 11, 22, 4.2);
+                                    this.exePh = 4; this.stateTimer = 18; this.vx = 0;
+                                }
+                            }
+                        }
+                    } else {
+                        if (!this.exeDone && el >= 12) {
+                            this.exeDone = true;
+                            sfx.sfxHitHeavy();
+                            triggerScreenShake(16);
+                            spawnShockwave(this.x + f * 24, this.y - 4, 220, '#ef4444', 8, 24);
+                            spawnParticles(this.x + f * 24, this.y - 4, 26, '#94a3b8', 4, 12, 24, 4.4);
+                            audioCue(this.x, this.y - 100, 'BOOM!', '#ef4444', 3);
+                            for (const o of fighters) {
+                                if (o === this || o.stocks <= 0 || o.team === this.team) continue;
+                                if (Math.abs(o.x - this.x) < 250 && Math.abs(o.y - this.y) < 120) {
+                                    applyHit(this, o, { damage: 11, baseKB: 12.5, kbGrowth: 0.07, angle: 1.5, heavy: true });
+                                    o.grounded = false;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                startMahoSpecial(type) {
+                    const f = this.facing;
+                    this.mhDone = false; this.mhSlam = false; this.mhLand = false; this.mhCut = null;
+                    this.adaptWheel = 50;
+                    if (type === 'NEUTRAL_SPECIAL') {
+                        this.stateTimer = 28; this.maxMoveTimer = 28;
+                        this.vx *= 0.2;
+                        sfx.sfxWhoosh();
+                        addTextPopup(this.x, this.y - 130, 'DIVINE SLICE', '#38bdf8');
+                    } else if (type === 'SIDE_SPECIAL') {
+                        this.stateTimer = 44; this.maxMoveTimer = 44;
+                        this.vx = f * 7;
+                        sfx.sfxWhoosh();
+                        addTextPopup(this.x, this.y - 130, 'DIVINE FLURRY', '#fde68a');
+                    } else if (type === 'UP_SPECIAL') {
+                        this.stateTimer = 70; this.maxMoveTimer = 70;
+                        this.grounded = false;
+                        this.vy = -23; this.vx = f * 2;
+                        sfx.sfxWhoosh();
+                        triggerScreenShake(5);
+                        addTextPopup(this.x, this.y - 130, 'DIVINE LEAP', '#fde68a');
+                    } else {
+                        this.stateTimer = 42; this.maxMoveTimer = 42;
+                        this.vx *= 0.2;
+                        this.counterActive = true;
+                        sfx.sfxShieldHit();
+                        spawnShockwave(this.x, this.y - 56, 90, '#d4a72c', 5, 18);
+                        addTextPopup(this.x, this.y - 130, 'ADAPTIVE COUNTER', '#d4a72c');
+                    }
+                }
+
+                updateMahoSpecialMove(inp) {
+                    const f = this.facing;
+                    const el = this.maxMoveTimer - this.stateTimer;
+                    const t = this.attackType;
+                    if (t === 'NEUTRAL_SPECIAL') {
+                        if (!this.mhDone && el >= 10) {
+                            this.mhDone = true;
+                            let tilt = 0;
+                            if (inp && inp.up) tilt = -0.35;
+                            if (inp && inp.down) tilt = 0.35;
+                            projectiles.push({
+                                owner: this, type: 'slash',
+                                x: this.x + f * 44, y: this.y - 66,
+                                vx: f * Math.cos(tilt) * 19, vy: Math.sin(tilt) * 19, radius: 34,
+                                damage: 12, baseKB: 7.5, kbGrowth: 0.08, angle: 0.45,
+                                color: '#38bdf8', life: 46
+                            });
+                            sfx.sfxYamatoSlash();
+                            spawnShockwave(this.x + f * 44, this.y - 66, 60, '#38bdf8', 4, 12);
+                            audioCue(this.x + f * 30, this.y - 100, 'SLASH!', '#bae6fd', 2);
+                        }
+                    } else if (t === 'SIDE_SPECIAL') {
+                        if (el >= 6 && el <= 38) {
+                            if (el % 4 === 2 || el === 36) { this.hitTargets.clear(); sfx.sfxHitLight(); }
+                            const last = el >= 36;
+                            this.activeHitbox = {
+                                x: this.x + f * 46, y: this.y - 62, r: 42,
+                                damage: last ? 7 : 2.1, baseKB: last ? 9.5 : 2.2, kbGrowth: last ? 0.1 : 0.01,
+                                angle: last ? 0.6 : 0.9, heavy: last
+                            };
+                            this.vx = f * 2.5;
+                            if (el % 2 === 0) spawnParticles(this.x + f * 52, this.y - 62, 2, '#ffffff', 2, 6, 8, 2.4);
+                        } else {
+                            this.activeHitbox = null;
+                        }
+                    } else if (t === 'UP_SPECIAL') {
+                        if (inp) {
+                            if (inp.left) this.vx = Math.max(-6, this.vx - 0.3);
+                            if (inp.right) this.vx = Math.min(6, this.vx + 0.3);
+                        }
+                        if (!this.mhSlam) {
+                            this.activeHitbox = (el >= 3 && el <= 16) ? {
+                                x: this.x, y: this.y - 72, r: 50, damage: 6, baseKB: 6, kbGrowth: 0.06, angle: 1.3
+                            } : null;
+                            if (el >= 22 && !this.grounded) {
+                                this.mhSlam = true;
+                                this.hitTargets.clear();
+                                this.vy = 27;
+                                this.vx = f * 3;
+                                this.fastFalling = true;
+                                sfx.sfxWhoosh();
+                            }
+                        } else {
+                            this.activeHitbox = {
+                                x: this.x, y: this.y - 30, r: 56, damage: 11, baseKB: 7.5, kbGrowth: 0.08, angle: -1.1
+                            };
+                            if (this.grounded && !this.mhLand) {
+                                this.mhLand = true;
+                                this.hitTargets.clear();
+                                sfx.sfxHitHeavy();
+                                triggerScreenShake(14);
+                                spawnShockwave(this.x, this.y - 6, 190, '#e2e8f0', 8, 24);
+                                spawnParticles(this.x, this.y - 6, 30, '#94a3b8', 4, 12, 24, 4.6);
+                                audioCue(this.x, this.y - 110, 'CRASH!', '#f8fafc', 3);
+                                this.activeHitbox = {
+                                    x: this.x, y: this.y - 20, r: 120, damage: 13, baseKB: 9, kbGrowth: 0.1, angle: 1.0, heavy: true
+                                };
+                                this.stateTimer = Math.min(this.stateTimer, 14);
+                                this.maxMoveTimer = 40;
+                            }
+                        }
+                    } else {
+                        if (el >= 30) this.counterActive = false;
+                        this.activeHitbox = null;
+                    }
                 }
 
                 startHornetSpecial(type) {
@@ -5800,7 +6226,7 @@
                 updateShadowSpecialMove(inp) {
                     const elapsed = this.maxMoveTimer - this.stateTimer;
                     const f = this.facing;
-                    const foe = fighters.find(t => t !== this && t.stocks > 0);
+                    const foe = foeOf(this);
 
                     if (this.attackType === 'SIDE_SPECIAL') {
                         if (!this.shadowSnapDone && elapsed >= 6) {
@@ -5838,7 +6264,7 @@
                             spawnParticles(this.x, this.y - 36, 20, '#f43f5e', 11, 21, 16, 3.2);
                             spawnParticles(this.x, this.y - 36, 12, '#ffe4e6', 7, 15, 12, 2.2);
                             for (const tgt of fighters) {
-                                if (tgt === this || tgt.stocks <= 0) continue;
+                                if (tgt === this || tgt.team === this.team || tgt.stocks <= 0) continue;
                                 if (Math.hypot(tgt.x - this.x, (tgt.y - 36) - (this.y - 34)) < 128) {
                                     applyHit(this, tgt, {
                                         damage: 15.5, baseKB: 9.6, kbGrowth: 0.1, angle: 1.34, heavy: true
@@ -5964,7 +6390,7 @@
                 updateGasterSpecialMove(inp) {
                     const f = this.facing;
                     const elapsed = this.maxMoveTimer - this.stateTimer;
-                    const foe = fighters.find(t => t !== this && t.stocks > 0 && t.stocks > 0);
+                    const foe = foeOf(this);
 
                     if (this.attackType === 'NEUTRAL_SPECIAL') {
                         if (!this.gasterFired) {
@@ -6053,7 +6479,7 @@
                                     spawnShockwave(this.x + f * 62, this.y - 6, 130, '#e2e8f0', 7, 24);
                                     spawnParticles(this.x + f * 62, this.y - 6, 22, '#cbd5e1', 3, 10, 20, 5);
                                     for (const tgt of fighters) {
-                                        if (tgt === this || tgt.stocks <= 0) continue;
+                                        if (tgt === this || tgt.team === this.team || tgt.stocks <= 0) continue;
                                         if (tgt.grabbedBy === this) {
                                             tgt.grabbedTimer = 0;
                                             tgt.grabbedBy = null;
@@ -6147,7 +6573,7 @@
 
                     const hb = this.activeHitbox;
                     for (const target of fighters) {
-                        if (target === this || this.hitTargets.has(target)) continue;
+                        if (target === this || target.team === this.team || this.hitTargets.has(target)) continue;
                         const targetCenterY = target.y - target.def.height * 0.5;
                         const dist = Math.hypot(target.x - hb.x, targetCenterY - hb.y);
                         if (dist <= hb.r + target.def.width * 0.55) {
@@ -6207,15 +6633,29 @@
                         this.stateTimer = 140;
                         this.invulnTimer = 150;
                         this.fsFx = { beats: 0, finale: false };
-                        addTextPopup(this.x, this.y - 128, { mj: 'SHOWSTOPPER', hornet: 'SILK SPHERE', knight: 'VOID GIVEN FOCUS', hknight: 'INFECTION UNBOUND' }[this.def.id], this.def.accent);
+                        addTextPopup(this.x, this.y - 128, { mj: 'SHOWSTOPPER', hornet: 'SILK SPHERE', knight: 'VOID GIVEN FOCUS', hknight: 'INFECTION UNBOUND', mahoraga: 'TOTAL ADAPTATION' }[this.def.id], this.def.accent);
                         sfx.sfxJackpot();
+                    }
+                    if (this.def.id === 'sonicexe') {
+                        this.stateTimer = 420;
+                        this.invulnTimer = 430;
+                        this.exePh = 0; this.exeT = 0; this.exeTg = null; this.exeBall = false;
+                        sfx.playTone(120, 40, 0.8, 'sawtooth', 0.2);
+                        addTextPopup(this.x, this.y - 120, 'THERE IS NO ESCAPE', '#ef4444');
+                    }
+                    if (this.def.id === 'mahoraga') {
+                        this.stateTimer = 120;
+                        this.invulnTimer = 130;
+                        this.mhCut = null;
+                        mahoAdaptSound(1, true);
+                        addTextPopup(this.x, this.y - 140, 'WORLD CUTTING SLASH', '#38bdf8');
                     }
                     if (this.def.id === 'sephiroth') {
                         this.stateTimer = 150;
                         this.invulnTimer = 162;
                         sephFinal = {
                             owner: this, timer: 150, maxTimer: 150, fired: false,
-                            impactX: (fighters.find(f => f !== this && f.stocks > 0) || this).x
+                            impactX: (foeOf(this) || this).x
                         };
                         addTextPopup(this.x, this.y - 132, 'SUPER NOVA', '#34d399');
                         sfx.sfxExodiaRoar();
@@ -6245,8 +6685,99 @@
 
                 updateFinalSmash() {
                     this.stateTimer--;
-                    const target = fighters.find(f => f !== this && f.stocks > 0);
+                    const target = foeOf(this);
                     const id = this.def.id;
+
+                    if (id === 'sonicexe') {
+                        this.exeT = (this.exeT || 0) + 1;
+                        this.invulnTimer = Math.max(this.invulnTimer, 10);
+                        this.vx = 0; this.vy = 0;
+                        const endUlt = () => {
+                            this.exeBall = false;
+                            this.state = this.grounded ? 'IDLE' : 'FALL';
+                            this.stateTimer = 0;
+                            this.invulnTimer = Math.max(this.invulnTimer, 12);
+                        };
+                        if (this.exePh === 0) {
+                            if (this.exeT >= 40) { this.exePh = 1; this.exeT = 0; this.exeBall = true; this.exeTg = foeOf(this); sfx.sfxWhoosh(); }
+                        } else if (this.exePh === 1) {
+                            const tg = this.exeTg && this.exeTg.stocks > 0 ? this.exeTg : foeOf(this);
+                            this.exeTg = tg;
+                            if (!tg) { endUlt(); return; }
+                            const dx = tg.x - this.x, dy = (tg.y - 36) - (this.y - 36);
+                            const d = Math.hypot(dx, dy) || 1;
+                            const step = Math.min(d, 36);
+                            this.x += dx / d * step; this.y += dy / d * step;
+                            this.facing = dx >= 0 ? 1 : -1;
+                            if (this.exeT % 2 === 0) spawnParticles(this.x, this.y - 36, 3, '#ef4444', 2, 7, 14, 3);
+                            if (d < 44 || this.exeT > 150) {
+                                this.exePh = 2; this.exeT = 0; this.exeBall = false;
+                                tg.invulnTimer = 0;
+                                sfx.sfxHitHeavy();
+                                triggerScreenShake(12);
+                                addTextPopup(this.x, this.y - 100, 'GOTCHA', '#ef4444');
+                            }
+                        } else if (this.exePh === 2) {
+                            const tg = this.exeTg;
+                            if (!tg || tg.stocks <= 0) { endUlt(); return; }
+                            this.exeHold(tg, 28, -4);
+                            tg.invulnTimer = 0;
+                            if (this.exeT % 6 === 0) {
+                                sfx.playTone(220, 90, 0.1, 'square', 0.12);
+                                spawnParticles(tg.x, tg.y - 40, 6, '#b91c1c', 3, 8, 18, 3.4);
+                                triggerScreenShake(5);
+                            }
+                            if (this.exeT === 10) addTextPopup(this.x, this.y - 100, 'NOM', '#ef4444');
+                            if (this.exeT >= 44) {
+                                applyHit(this, tg, { damage: 45, baseKB: 22, kbGrowth: 0.2, angle: 0.9, heavy: true });
+                                this.damage = Math.max(0, Math.round((this.damage - 15) * 10) / 10);
+                                triggerJumpscare();
+                                this.exePh = 3; this.exeT = 0;
+                            }
+                        } else {
+                            if (this.exeT >= 90) endUlt();
+                        }
+                        return;
+                    }
+
+                    if (id === 'mahoraga') {
+                        this.vx *= 0.6;
+                        this.vy *= 0.6;
+                        if (this.grounded) this.vx = 0;
+                        const el = 120 - this.stateTimer;
+                        if (!this.mhCut && el >= 36) {
+                            const tg = foeOf(this);
+                            let ang = this.facing === 1 ? 0 : Math.PI;
+                            if (tg) {
+                                this.facing = tg.x >= this.x ? 1 : -1;
+                                ang = Math.atan2((tg.y - 50) - (this.y - 70), tg.x - this.x);
+                            }
+                            this.mhCut = { x: this.x, y: this.y - 70, ang: ang, t0: frameTick, hit: false, big: 1.7 };
+                            worldCuts.push(this.mhCut);
+                            sfx.playTone(200, 50, 0.7, 'sawtooth', 0.12);
+                        }
+                        if (this.mhCut && !this.mhCut.hit && frameTick - this.mhCut.t0 >= 12) {
+                            const c = this.mhCut;
+                            c.hit = true;
+                            sfx.sfxHitHeavy();
+                            sfx.sfxFinalSmash();
+                            triggerScreenShake(30);
+                            hitstopFrames = 10;
+                            audioCue(this.x, this.y - 130, 'WORLD CUT!', '#38bdf8', 4);
+                            for (const o of fighters) {
+                                if (o === this || o.stocks <= 0 || o.team === this.team) continue;
+                                const d = Math.abs((o.x - c.x) * Math.sin(c.ang) - ((o.y - 50) - c.y) * Math.cos(c.ang));
+                                if (d < 170) applyHit(this, o, { damage: 30, baseKB: 15, kbGrowth: 0.16, angle: 0.6, heavy: true });
+                            }
+                        }
+                        if (this.stateTimer <= 0) {
+                            this.mhCut = null;
+                            this.state = this.grounded ? 'IDLE' : 'FALL';
+                            this.stateTimer = 0;
+                            this.invulnTimer = Math.max(this.invulnTimer, 6);
+                        }
+                        return;
+                    }
 
                     if (id === 'mj' || id === 'hornet' || id === 'knight' || id === 'hknight') {
                         const mj = id === 'mj';
@@ -6265,7 +6796,7 @@
                                 spawnShockwave(this.x, this.y - 38, 120 + mx.beats * 40, c1, 5, 18);
                                 spawnParticles(this.x, this.y - 40, 14, mj ? '#fde68a' : (hkf ? '#fdba74' : (knf ? '#1e1b4b' : '#ef4444')), 3, 9, 20, 3.4);
                                 for (const tgt of fighters) {
-                                    if (tgt === this || tgt.stocks <= 0) continue;
+                                    if (tgt === this || tgt.team === this.team || tgt.stocks <= 0) continue;
                                     if (Math.abs(tgt.x - this.x) < 300 && Math.abs(tgt.y - this.y) < 200) {
                                         applyHit(this, tgt, { damage: mj ? 5 : (hkf ? 6 : 4.5), baseKB: 3.2, kbGrowth: 0.03, angle: 0.8 });
                                     }
@@ -6279,7 +6810,7 @@
                                 spawnParticles(this.x, this.y - 40, 40, c1, 5, 15, 28, 5);
                                 audioCue(this.x, this.y - 116, mj ? 'HEE-HEE!' : (hkf ? 'RADIANCE UNBOUND' : (knf ? 'VOID' : 'SHAW!')), c1, 3);
                                 for (const tgt of fighters) {
-                                    if (tgt === this || tgt.stocks <= 0) continue;
+                                    if (tgt === this || tgt.team === this.team || tgt.stocks <= 0) continue;
                                     if (Math.abs(tgt.x - this.x) < 380 && Math.abs(tgt.y - this.y) < 260) {
                                         applyHit(this, tgt, { damage: mj ? 16 : (hkf ? 18 : (knf ? 15 : 14)), baseKB: 13.5, kbGrowth: 0.14, angle: 0.62, heavy: true });
                                     }
@@ -6323,7 +6854,7 @@
                             spawnParticles(ix, this.y - 46, 26, '#f0fdf4', 6, 18, 26, 4.6);
                             spawnParticles(ix, this.y - 46, 20, '#a855f7', 5, 16, 26, 4);
                             for (const tgt of fighters) {
-                                if (tgt === this || tgt.stocks <= 0) continue;
+                                if (tgt === this || tgt.team === this.team || tgt.stocks <= 0) continue;
                                 if (Math.abs(tgt.x - ix) < 430 && tgt.y > -460 && tgt.y < 340) {
                                     applyHit(this, tgt, {
                                         damage: 28, baseKB: 11.4, kbGrowth: 0.108, angle: 1.3, heavy: true
@@ -6646,7 +7177,7 @@
                         }
                         // everyone else is pinned in place
                         for (const other of fighters) {
-                            if (other === this || other.stocks <= 0) continue;
+                            if (other === this || other.team === this.team || other.stocks <= 0) continue;
                             other.freezeTimer = 3;
                         }
                         if (this.stateTimer === 126) triggerScreenShake(14);
@@ -6733,7 +7264,7 @@
                             spawnParticles(this.x, this.y - 44, 54, '#fde68a', 6, 19, 32, 7);
                             addTextPopup(this.x, this.y - 116, 'GOOFY GOOBER!', '#fde68a');
                             for (const tgt of fighters) {
-                                if (tgt === this || tgt.stocks <= 0) continue;
+                                if (tgt === this || tgt.team === this.team || tgt.stocks <= 0) continue;
                                 if (Math.abs(tgt.x - this.x) < 330 && Math.abs(tgt.y - this.y) < 220) {
                                     applyHit(this, tgt, {
                                         damage: 15.5, baseKB: 13.2, kbGrowth: 0.136, angle: 0.62, heavy: true
@@ -6792,7 +7323,7 @@
                             spawnParticles(ix, iy, 58, '#cbd5e1', 6, 20, 34, 7);
                             addTextPopup(this.x, this.y - 132, 'WUMBO!', '#fde68a');
                             for (const tgt of fighters) {
-                                if (tgt === this || tgt.stocks <= 0) continue;
+                                if (tgt === this || tgt.team === this.team || tgt.stocks <= 0) continue;
                                 if (Math.abs(tgt.x - this.x) < 340 && Math.abs(tgt.y - this.y) < 230) {
                                     applyHit(this, tgt, {
                                         damage: 16.0, baseKB: 13.4, kbGrowth: 0.14, angle: 0.6, heavy: true
@@ -6926,6 +7457,7 @@
             // ==========================================================================
             function applyHit(attacker, target, hb) {
                 if (target.invulnTimer > 0) return;
+                if (attacker && attacker !== target && attacker.team === target.team) return;
 
                 // Sans passive Karma Auto-Dodge when Ability Gauge is 100% charged
                 if (target.def.id === 'sans' && target.abilityCharge >= 100 && target.state !== 'HITSTUN') {
@@ -6949,6 +7481,7 @@
                     sfx.sfxShieldHit();
                     spawnShockwave(target.x, target.y - 38, 110, target.def.accent || '#38bdf8', 7, 20);
                     if (target.def.id === 'dante') addTextPopup(target.x, target.y - 74, 'ROYAL RELEASE!', '#facc15');
+                    if (target.def.id === 'mahoraga') addTextPopup(target.x, target.y - 130, 'ADAPTED COUNTER!', '#d4a72c');
                     if (target.def.id === 'sephiroth') {
                         // SCINTILLA answers the parry with a burst of black feathers
                         addTextPopup(target.x, target.y - 78, 'SCINTILLA!', '#c084fc');
@@ -6987,6 +7520,51 @@
                     return;
                 }
 
+                if (target.def.id === 'mahoraga' && attacker && attacker !== target) {
+                    // Every hit he takes (even a blocked one) charges Adaptation: 10 hits = ready
+                    target.hitsTaken = (target.hitsTaken || 0) + 1;
+                    target.abilityCharge = Math.min(100, target.abilityCharge + 10);
+                    const cat = attacker.state === 'FINAL_SMASH' ? 'ULT' : (attacker.state === 'ATTACK' ? 'NORMAL' : 'SPECIAL');
+                    const pop = (txt, col) => {
+                        if (frameTick - (target._adPop || -99) > 24) {
+                            target._adPop = frameTick;
+                            addTextPopup(target.x, target.y - target.def.height - 40, txt, col);
+                        }
+                    };
+                    let blocked = false;
+                    // With two attackers he can only be adapted to ONE of them: the latest one who hit him
+                    const multi = fighters.filter(o => o.team !== target.team && o.stocks > 0).length > 1 || fighters.filter(o => o.team !== target.team).length > 1;
+                    const tag = multi && attacker.badge ? ' (' + attacker.badge + ')' : '';
+                    target.lastHitBy = attacker;
+                    const allMine = target.adaptAllTimer > 0 && (!target.adaptAllBy || target.adaptAllBy === attacker);
+                    if (cat === 'ULT') {
+                        const proofMine = target.ultProofBy === attacker;
+                        if (proofMine || allMine) blocked = true;
+                        if (!proofMine) {
+                            mahoAdaptTurn(target, 1, true);
+                            target.ultProofBy = attacker;
+                            target.ultProof = true;
+                            addTextPopup(target.x, target.y - target.def.height - 40, 'ULT ADAPTED' + tag + ': IMMUNE FOREVER', '#38bdf8');
+                            spawnShockwave(target.x, target.y - 60, 140, '#22c55e', 6, 24);
+                        }
+                    } else if (allMine || (target.adaptBy === attacker && target.adaptCat === cat)) {
+                        blocked = true;
+                    } else {
+                        target.adaptBy = attacker;
+                        target.adaptCat = cat;
+                        mahoAdaptTurn(target, 1, true);
+                        pop('ADAPTING TO ' + cat + tag, '#fde68a');
+                    }
+                    if (blocked) {
+                        target.spinTarget = Math.max(target.spinTarget || 0, target.spin || 0) + Math.PI / 4;
+                        sfx.playTone(1200, 700, 0.05, 'square', 0.07);
+                        sfx.sfxShieldHit();
+                        pop('ADAPTED', '#d4a72c');
+                        spawnShockwave(target.x, target.y - 60, 70, '#d4a72c', 4, 14);
+                        return;
+                    }
+                }
+
                 let dmg = hb.damage;
                 if (attacker && (attacker.valorAuraTimer > 0 || attacker.spartanWrathTimer > 0 || attacker.devilTriggerTimer > 0)) {
                     dmg = Math.round(dmg * 1.3 * 10) / 10;
@@ -7002,7 +7580,7 @@
 
                 if (attacker) {
                     attacker.damageDealt += dmg;
-                    attacker.abilityCharge = Math.min(100, attacker.abilityCharge + 5);
+                    attacker.abilityCharge = Math.min(100, attacker.abilityCharge + (attacker.def.id === 'mahoraga' ? 0 : 5));
                     if (attacker.def && attacker.def.id === 'knight' && attacker.gainSoul) attacker.gainSoul(11);
                     // No Final Smash charge from damage: the Smash Ball is the only source.
                 }
@@ -7029,7 +7607,7 @@
 
                 const p = target.damage;
                 const weightFactor = 1.0 / target.def.weight;
-                const armorMitigation = target.juggernautTimer > 0 ? 0.55 : 1.0;
+                const armorMitigation = (target.juggernautTimer > 0 ? 0.55 : 1.0) * (target.isBoss ? 0.75 : 1.0);
                 const kbMag = (hb.baseKB + (p * hb.kbGrowth) + (p * dmg * 0.011)) * weightFactor * armorMitigation;
 
                 let dir = attacker ? attacker.facing : 1;
@@ -7071,6 +7649,540 @@
             // ==========================================================================
             // 8. MATCH LIFECYCLE, ITEMS & BLAST ZONE CHECKS
             // ==========================================================================
+
+            // ==========================================================================
+            // BOSS ARENA: boss unlocks, team helpers, World Cutting Slash FX
+            // ==========================================================================
+            const STAGE_SCALE = 1.4;
+            const BOSS_STORE = 'ssa_unlocked_bosses_v1';
+            let _bossUnlocks = (function () {
+                try { return JSON.parse(localStorage.getItem(BOSS_STORE) || '{}') || {}; } catch (e) { return {}; }
+            })();
+            let bossSel = 0;
+            const worldCuts = [];
+            let _cutBuf = null;
+
+            let _bossOrderDirty = true;
+            function isBossUnlocked(id) { return !!_bossUnlocks[id]; }
+            function fixBoss(b) {
+                if (!b) return null;
+                if (b.id) { const i = FIGHTERS.findIndex(x => x.id === b.id); if (i >= 0) b.idx = i; }
+                return b;
+            }
+            function sortBossTail() {
+                _bossOrderDirty = false;
+                let cut = FIGHTERS.length;
+                while (cut > 0 && FIGHTERS[cut - 1].boss) cut--;
+                const ids = [settings.p1FighterIdx, settings.p2FighterIdx].map(i => FIGHTERS[i] && FIGHTERS[i].id);
+                const tail = FIGHTERS.slice(cut);
+                const sorted = tail.filter(x => isBossUnlocked(x.id)).concat(tail.filter(x => !isBossUnlocked(x.id)));
+                for (let i = 0; i < sorted.length; i++) FIGHTERS[cut + i] = sorted[i];
+                const a = FIGHTERS.findIndex(x => x.id === ids[0]), b2 = FIGHTERS.findIndex(x => x.id === ids[1]);
+                if (a >= 0) settings.p1FighterIdx = a;
+                if (b2 >= 0) settings.p2FighterIdx = b2;
+            }
+            function unlockBoss(id) {
+                if (_bossUnlocks[id]) return false;
+                _bossOrderDirty = true;
+                _bossUnlocks[id] = true;
+                try { localStorage.setItem(BOSS_STORE, JSON.stringify(_bossUnlocks)); } catch (e) { }
+                return true;
+            }
+            function rosterLen() {
+                const n = FIGHTERS.length;
+                let cut = n;
+                while (cut > 0 && FIGHTERS[cut - 1].boss) cut--;
+                if (settings.mode === 'TRAINING' && !settings.bossFight) return n;
+                let k = cut;
+                while (k < n && isBossUnlocked(FIGHTERS[k].id)) k++;
+                return k;
+            }
+
+            function mahoAdaptTurn(f, turns, big) {
+                if (!f) return;
+                f.spinTarget = Math.max(f.spinTarget || 0, (f.spin || 0)) + Math.PI * 2 * turns;
+                mahoAdaptSound(turns, big);
+            }
+            function mahoAdaptSound(turns, big) {
+                const n = Math.round(8 * turns);
+                for (let k = 0; k < n; k++) {
+                    setTimeout(() => sfx.playTone(1100 + (k % 8) * 70, 600, 0.05, 'square', 0.06), k * 42);
+                }
+                setTimeout(() => {
+                    sfx.playTone(330, 120, 0.7, 'sine', big ? 0.2 : 0.14);
+                    sfx.playTone(660, 400, 0.5, 'triangle', 0.08);
+                    if (big) sfx.playTone(1320, 880, 0.6, 'sine', 0.06);
+                }, n * 42);
+            }
+
+
+            let jumpscare = null;
+            let jumpscareId = 0;
+            let _lastJsId = -1;
+            function exeScreamSound() {
+                if (!sfx.sfxOn) return;
+                sfx.init();
+                if (!sfx.ctx) return;
+                const c = sfx.ctx, dur = 1.1;
+                const buf = c.createBuffer(1, Math.floor(c.sampleRate * dur), c.sampleRate);
+                const d = buf.getChannelData(0);
+                for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.max(0, 1 - i / d.length);
+                const src = c.createBufferSource();
+                src.buffer = buf;
+                const g = c.createGain();
+                g.gain.value = 0.45;
+                src.connect(g); g.connect(c.destination);
+                src.start();
+                sfx.playTone(2200, 400, 1.0, 'sawtooth', 0.22);
+                sfx.playTone(1650, 300, 1.0, 'square', 0.16);
+                sfx.playTone(90, 40, 1.1, 'sawtooth', 0.28);
+                sfx.playTone(3100, 1200, 0.8, 'sawtooth', 0.1);
+            }
+            function triggerJumpscare() {
+                jumpscareId++;
+                jumpscare = { id: jumpscareId, t0: frameTick, dur: 84 };
+                exeScreamSound();
+                triggerScreenShake(30);
+            }
+            function drawJumpscare() {
+                if (!jumpscare) return;
+                const age = frameTick - jumpscare.t0;
+                if (age > jumpscare.dur) { jumpscare = null; return; }
+                const fade = age > jumpscare.dur - 14 ? (jumpscare.dur - age) / 14 : 1;
+                ctx.save();
+                ctx.globalAlpha = fade;
+                ctx.fillStyle = age < 3 ? '#ffffff' : '#000000';
+                ctx.fillRect(0, 0, W, H);
+                const sc = Math.min(W, H) / 430 * (1 + age * 0.013);
+                const jx = (Math.random() - 0.5) * 14, jy = (Math.random() - 0.5) * 14;
+                ctx.translate(W * 0.5 + jx, H * 0.52 + jy);
+                ctx.scale(sc, sc);
+                ctx.lineJoin = 'round';
+                // quills
+                ctx.fillStyle = '#a16207'; ctx.strokeStyle = '#000'; ctx.lineWidth = 6;
+                for (let k = -3; k <= 3; k++) {
+                    ctx.beginPath();
+                    ctx.moveTo(k * 55 - 40, -170); ctx.lineTo(k * 62, -330 - (k % 2 ? 40 : 0)); ctx.lineTo(k * 55 + 40, -170);
+                    ctx.closePath(); ctx.fill(); ctx.stroke();
+                }
+                // head
+                ctx.fillStyle = '#e0a800';
+                ctx.beginPath(); ctx.ellipse(0, 0, 215, 250, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                // eye sockets
+                for (const sd of [-1, 1]) {
+                    ctx.fillStyle = '#000';
+                    ctx.beginPath(); ctx.ellipse(sd * 88, -50, 62, 82, sd * 0.15, 0, Math.PI * 2); ctx.fill();
+                    ctx.save();
+                    ctx.shadowColor = '#ff0000'; ctx.shadowBlur = 40;
+                    ctx.fillStyle = '#ff1111';
+                    ctx.beginPath(); ctx.arc(sd * 88, -40, 15 + Math.random() * 3, 0, Math.PI * 2); ctx.fill();
+                    ctx.restore();
+                    const bl = ctx.createLinearGradient(0, 10, 0, 240);
+                    bl.addColorStop(0, '#b91c1c'); bl.addColorStop(1, 'rgba(127,29,29,0)');
+                    ctx.fillStyle = bl;
+                    ctx.fillRect(sd * 88 - 12, 10, 24, 230 + (age % 12) * 3);
+                }
+                // mouth
+                ctx.fillStyle = '#000';
+                const mo = 70 + Math.sin(age * 0.9) * 22;
+                ctx.beginPath(); ctx.ellipse(0, 130, 150, mo, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                ctx.fillStyle = '#f8fafc';
+                for (let k = -6; k <= 6; k++) {
+                    ctx.beginPath(); ctx.moveTo(k * 21 - 11, 130 - mo * 0.9); ctx.lineTo(k * 21, 130 - mo * 0.9 + 52); ctx.lineTo(k * 21 + 11, 130 - mo * 0.9); ctx.closePath(); ctx.fill();
+                    ctx.beginPath(); ctx.moveTo(k * 21 - 11, 130 + mo * 0.9); ctx.lineTo(k * 21, 130 + mo * 0.9 - 52); ctx.lineTo(k * 21 + 11, 130 + mo * 0.9); ctx.closePath(); ctx.fill();
+                }
+                ctx.restore();
+                // static + red wash
+                ctx.save();
+                ctx.globalAlpha = 0.5 * fade;
+                for (let k = 0; k < 60; k++) {
+                    ctx.fillStyle = Math.random() < 0.5 ? '#ffffff' : '#7f1d1d';
+                    ctx.fillRect(Math.random() * W, Math.random() * H, 20 + Math.random() * 180, 1 + Math.random() * 3);
+                }
+                ctx.globalAlpha = 0.28 * fade;
+                ctx.fillStyle = '#b91c1c';
+                ctx.fillRect(0, 0, W, H);
+                ctx.restore();
+            }
+
+
+            let victoryCut = null;
+            let vcId = 0;
+            let _lastVcId = -1;
+            let _guestFresh;
+            const BOSS_EPITAPH = {
+                mahoraga: 'Even the Divine General\u2019s adaptation has a limit.',
+                sonicexe: 'The endless hunger is finally silenced.'
+            };
+            function drawVictoryCut() {
+                if (!victoryCut) return;
+                const vc = victoryCut;
+                const age = frameTick - vc.t0;
+                const dur = 270;
+                if (age > dur + 20) { victoryCut = null; return; }
+                if (age > 30 && keys['Enter'] && !(lobbyState.type === 'ONLINE' && lobbyState.role === 'GUEST') && gameEndTimer > 3) gameEndTimer = 3;
+                const def = vc.def;
+                const ease = (x) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
+                const fadeOut = age > dur ? Math.max(0, 1 - (age - dur) / 20) : 1;
+                ctx.save();
+                ctx.globalAlpha = fadeOut;
+                ctx.fillStyle = 'rgba(2,4,12,' + Math.min(0.74, age / 40 * 0.74) + ')';
+                ctx.fillRect(0, 0, W, H);
+                const cx = W * 0.5, cy = H * 0.64;
+                const sc = Math.min(H * 0.46 / def.height, 3.4);
+                const aliveA = age < 60 ? 1 : Math.max(0, 1 - (age - 60) / 90);
+                const shake = age < 60 ? (Math.random() - 0.5) * 8 * (1 - age / 60) : 0;
+                if (aliveA > 0) {
+                    ctx.save();
+                    ctx.globalAlpha = fadeOut * aliveA;
+                    ctx.translate(cx + shake, cy);
+                    ctx.scale(sc, sc);
+                    if (def.id === 'sonicexe') {
+                        // glitching apart
+                        for (let k = 0; k < 8; k++) {
+                            ctx.save();
+                            ctx.beginPath();
+                            ctx.rect(-140, -def.height * 1.4 + k * def.height * 0.2, 280, def.height * 0.2);
+                            ctx.clip();
+                            ctx.translate((Math.random() - 0.5) * 30 * Math.min(1, age / 40), 0);
+                            drawFighterArt(def, frameTick, 'HITSTUN', false, 1);
+                            ctx.restore();
+                        }
+                    } else {
+                        drawFighterArt(def, frameTick, 'HITSTUN', false, 1);
+                    }
+                    ctx.restore();
+                }
+                if (def.id === 'mahoraga') {
+                    // the wheel breaks: eight orbs fly off, ring shatters into arcs
+                    const wy = cy - def.height * sc * 1.15;
+                    const t2 = Math.max(0, age - 20);
+                    ctx.save();
+                    ctx.globalAlpha = fadeOut * Math.max(0, 1 - t2 / 160);
+                    ctx.lineCap = 'round';
+                    for (let k = 0; k < 8; k++) {
+                        const a = k * Math.PI / 4 + t2 * 0.01;
+                        const d = 26 * sc + t2 * (1.4 + (k % 3) * 0.3);
+                        ctx.fillStyle = k % 2 ? '#22c55e' : '#38bdf8';
+                        ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 16;
+                        ctx.beginPath(); ctx.arc(cx + Math.cos(a) * d, wy + Math.sin(a) * d + t2 * t2 * 0.004, 7 * sc * 0.5 + 3, 0, Math.PI * 2); ctx.fill();
+                        ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 3; ctx.shadowBlur = 0;
+                        ctx.beginPath(); ctx.arc(cx + Math.cos(a) * t2 * 0.5, wy + Math.sin(a) * t2 * 0.5, 22 * sc * 0.6, a, a + 0.6); ctx.stroke();
+                    }
+                    ctx.restore();
+                    if (age >= 14 && age < 70) {
+                        const k = (age - 14) / 56;
+                        ctx.save();
+                        ctx.globalAlpha = fadeOut * (1 - k);
+                        ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 5; ctx.shadowColor = '#22c55e'; ctx.shadowBlur = 24;
+                        ctx.beginPath(); ctx.moveTo(0, H * 0.18 + k * 30); ctx.lineTo(W, H * 0.82 - k * 30); ctx.stroke();
+                        ctx.restore();
+                    }
+                } else if (def.id === 'sonicexe') {
+                    ctx.save();
+                    ctx.globalAlpha = fadeOut * 0.35 * Math.max(0, 1 - age / 200);
+                    for (let k = 0; k < 40; k++) {
+                        ctx.fillStyle = Math.random() < 0.5 ? '#facc15' : '#ef4444';
+                        ctx.fillRect(Math.random() * W, Math.random() * H, 30 + Math.random() * 200, 1 + Math.random() * 3);
+                    }
+                    ctx.restore();
+                }
+                // dissolving shards
+                if (age > 40) {
+                    const t3 = age - 40;
+                    for (let i = 0; i < 70; i++) {
+                        const ang = i * 2.399, sp = 0.8 + (i % 7) * 0.45;
+                        const x = cx + Math.cos(ang) * sp * t3 * 1.6;
+                        const y = cy - def.height * sc * 0.5 + Math.sin(ang) * sp * t3 * 1.2 - t3 * 0.8 + t3 * t3 * 0.004;
+                        const al = Math.max(0, 1 - t3 / 140);
+                        if (al <= 0) continue;
+                        ctx.globalAlpha = al * fadeOut;
+                        ctx.fillStyle = i % 2 ? def.accent : def.color;
+                        ctx.fillRect(x, y, 3 + (i % 4) * 2, 3 + (i % 3) * 2);
+                    }
+                }
+                ctx.globalAlpha = fadeOut;
+                // letterbox
+                const bar = Math.min(1, age / 25) * H * 0.12;
+                ctx.fillStyle = '#000';
+                ctx.fillRect(0, 0, W, bar);
+                ctx.fillRect(0, H - bar, W, bar);
+                // flash
+                if (age < 14) { ctx.fillStyle = 'rgba(255,255,255,' + ((14 - age) / 14 * 0.8) + ')'; ctx.fillRect(0, 0, W, H); }
+                // text
+                ctx.textAlign = 'center';
+                ctx.lineJoin = 'round';
+                const title = (txt, y, size, col, a0, a1) => {
+                    const k = ease((age - a0) / (a1 - a0));
+                    if (k <= 0) return;
+                    ctx.save();
+                    ctx.globalAlpha = fadeOut * k;
+                    ctx.translate(W * 0.5, y + (1 - k) * 18);
+                    ctx.scale(0.9 + 0.1 * k, 0.9 + 0.1 * k);
+                    ctx.font = `400 ${fitFontSize(txt, W * 0.9, size, '"Black Ops One", sans-serif', '400', 14)}px "Black Ops One", sans-serif`;
+                    ctx.lineWidth = 8; ctx.strokeStyle = '#05070f';
+                    ctx.strokeText(txt, 0, 0);
+                    ctx.shadowColor = col; ctx.shadowBlur = 22;
+                    ctx.fillStyle = col;
+                    ctx.fillText(txt, 0, 0);
+                    ctx.restore();
+                };
+                title('BOSS DEFEATED', H * 0.25, Math.min(72, W * 0.08), '#facc15', 60, 90);
+                title(def.name, H * 0.25 + Math.min(60, H * 0.09), Math.min(40, W * 0.045), def.accent, 100, 130);
+                ctx.save();
+                const ek = ease((age - 130) / 30);
+                if (ek > 0) {
+                    ctx.globalAlpha = fadeOut * ek;
+                    const ep = BOSS_EPITAPH[def.id] || 'Another boss falls.';
+                    ctx.font = `italic 700 ${fitFontSize(ep, W * 0.9, 20, '"Chakra Petch", sans-serif', '700', 11)}px "Chakra Petch", sans-serif`;
+                    ctx.fillStyle = '#e2e8f0';
+                    ctx.fillText(ep, W * 0.5, H * 0.25 + Math.min(60, H * 0.09) + 40);
+                }
+                ctx.restore();
+                if (vc.fresh) {
+                    title('\u2605 ' + def.name + ' UNLOCKED \u2605', H * 0.8, Math.min(44, W * 0.05), '#4ade80', 170, 200);
+                    ctx.save();
+                    const uk = ease((age - 200) / 30);
+                    if (uk > 0) {
+                        ctx.globalAlpha = fadeOut * uk;
+                        ctx.font = '700 17px "Chakra Petch", sans-serif';
+                        ctx.fillStyle = '#bbf7d0';
+                        ctx.fillText('Now playable in 1P, 2P, Lobby and Boss Arena', W * 0.5, H * 0.8 + 34);
+                    }
+                    ctx.restore();
+                }
+                if (age > 60 && age % 40 < 26) {
+                    ctx.font = '700 13px "Chakra Petch", sans-serif';
+                    ctx.fillStyle = 'rgba(226,232,240,0.7)';
+                    ctx.fillText('ENTER \u2014 CONTINUE', W * 0.5, H - bar - 12);
+                }
+                ctx.restore();
+            }
+
+            function foeOf(self) {
+                if (!self) return undefined;
+                let best, bd = 1e9;
+                for (const o of fighters) {
+                    if (o === self || o.stocks <= 0 || o.team === self.team) continue;
+                    const d = Math.abs(o.x - self.x) + Math.abs(o.y - self.y) * 0.5;
+                    if (d < bd) { bd = d; best = o; }
+                }
+                return best;
+            }
+            function onBossDefeated(b) {
+                const fresh = unlockBoss(b.def.id);
+                if (!victoryCut) {
+                    vcId++;
+                    victoryCut = { id: vcId, t0: frameTick, def: b.def, fresh: fresh };
+                    sfx.sfxGameEnd();
+                    sfx.sfxJackpot();
+                    sfx.playTone(220, 880, 0.9, 'sine', 0.12);
+                }
+                addTextPopup(b.x, b.y - b.def.height - 60, 'BOSS DEFEATED!', '#facc15');
+                showToast(fresh ? (b.def.name + ' UNLOCKED! Pick him in 1P, 2P & Lobby battles.') : (b.def.name + ' defeated again!'));
+            }
+
+            function drawWorldCuts() {
+                if (!worldCuts.length) return;
+                const dpr = canvas.width / W;
+                for (let i = worldCuts.length - 1; i >= 0; i--) {
+                    const c = worldCuts[i];
+                    const age = frameTick - c.t0;
+                    if (age > 56) { worldCuts.splice(i, 1); continue; }
+                    const sx = ((c.x - camera.x) * camera.zoom + W * 0.5 + camera.shakeX) * dpr;
+                    const sy = ((c.y - camera.y) * camera.zoom + H * 0.5 + camera.shakeY) * dpr;
+                    const ux = Math.cos(c.ang), uy = Math.sin(c.ang), nx = -uy, ny = ux;
+                    const L = Math.hypot(canvas.width, canvas.height) * 1.3;
+                    const S = c.big || 1;
+                    ctx.save();
+                    ctx.setTransform(1, 0, 0, 1, 0, 0);
+                    const line = (off, col, lw, blur) => {
+                        ctx.save();
+                        ctx.strokeStyle = col; ctx.lineWidth = lw * S * dpr; ctx.lineCap = 'butt';
+                        ctx.shadowColor = col; ctx.shadowBlur = blur * dpr;
+                        ctx.beginPath();
+                        ctx.moveTo(sx - ux * L + nx * off * dpr, sy - uy * L + ny * off * dpr);
+                        ctx.lineTo(sx + ux * L + nx * off * dpr, sy + uy * L + ny * off * dpr);
+                        ctx.stroke();
+                        ctx.restore();
+                    };
+                    if (age < 12) {
+                        const a = age / 12;
+                        ctx.globalAlpha = 0.3 + 0.6 * a;
+                        line(-3, '#38bdf8', 2 + a * 2, 14);
+                        line(3, '#22c55e', 2 + a * 2, 14);
+                        line(0, '#000000', 1.5 + a * 2, 0);
+                    } else {
+                        const k = Math.min(1, (age - 12) / 42);
+                        const gap = Math.sin(Math.PI * Math.pow(k, 0.55)) * 64 * S * dpr;
+                        if (!_cutBuf) _cutBuf = document.createElement('canvas');
+                        if (_cutBuf.width !== canvas.width || _cutBuf.height !== canvas.height) {
+                            _cutBuf.width = canvas.width; _cutBuf.height = canvas.height;
+                        }
+                        const bctx = _cutBuf.getContext('2d');
+                        bctx.setTransform(1, 0, 0, 1, 0, 0);
+                        bctx.clearRect(0, 0, _cutBuf.width, _cutBuf.height);
+                        bctx.drawImage(canvas, 0, 0);
+                        const poly = (o1, o2) => {
+                            ctx.beginPath();
+                            ctx.moveTo(sx - ux * L + nx * o1, sy - uy * L + ny * o1);
+                            ctx.lineTo(sx + ux * L + nx * o1, sy + uy * L + ny * o1);
+                            ctx.lineTo(sx + ux * L + nx * o2, sy + uy * L + ny * o2);
+                            ctx.lineTo(sx - ux * L + nx * o2, sy - uy * L + ny * o2);
+                            ctx.closePath();
+                        };
+                        if (gap > 0.5) {
+                            const g = ctx.createLinearGradient(sx - nx * gap / 2, sy - ny * gap / 2, sx + nx * gap / 2, sy + ny * gap / 2);
+                            g.addColorStop(0, '#38bdf8');
+                            g.addColorStop(0.2, '#06121f');
+                            g.addColorStop(0.5, '#000000');
+                            g.addColorStop(0.8, '#03140a');
+                            g.addColorStop(1, '#22c55e');
+                            ctx.fillStyle = g;
+                            poly(-gap / 2, gap / 2);
+                            ctx.fill();
+                            for (const side of [1, -1]) {
+                                ctx.save();
+                                poly(side * gap / 2, side * L);
+                                ctx.clip();
+                                ctx.translate(nx * side * gap / 2, ny * side * gap / 2);
+                                ctx.drawImage(_cutBuf, 0, 0);
+                                ctx.restore();
+                            }
+                            line(-gap / (2 * dpr), '#38bdf8', 4, 26);
+                            line(gap / (2 * dpr), '#22c55e', 4, 26);
+                            line(-gap / (2 * dpr), '#e0f2fe', 1.4, 0);
+                            line(gap / (2 * dpr), '#dcfce7', 1.4, 0);
+                        }
+                        if (age < 17) {
+                            ctx.globalAlpha = (17 - age) / 5 * 0.5;
+                            ctx.fillStyle = '#e0f2fe';
+                            ctx.fillRect(0, 0, canvas.width, canvas.height);
+                        }
+                    }
+                    ctx.restore();
+                }
+            }
+
+            function drawMahoStatus() {
+                for (const f of fighters) {
+                    if (!f || f.stocks <= 0 || !f.def || f.def.id !== 'mahoraga' || f.state === 'DEAD') continue;
+                    const multiF = fighters.length > 2;
+                    const bt = (o) => (multiF && o && o.badge) ? ' (' + o.badge + ')' : '';
+                    const txt = f.adaptAllTimer > 0 ? 'ADAPTED: ALL' + bt(f.adaptAllBy) : (f.adaptCat ? 'ADAPTED: ' + f.adaptCat + bt(f.adaptBy) : 'ADAPTING...');
+                    const x = f.x, y = f.y - f.def.height - 60;
+                    ctx.save();
+                    ctx.textAlign = 'center';
+                    ctx.font = '700 12px "Chakra Petch", sans-serif';
+                    ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(5,8,14,0.9)';
+                    ctx.strokeText(txt, x, y);
+                    ctx.fillStyle = f.adaptAllTimer > 0 ? '#22c55e' : '#d4a72c';
+                    ctx.fillText(txt, x, y);
+                    if (f.ultProof) {
+                        ctx.strokeText('ULT-PROOF' + bt(f.ultProofBy), x, y - 15);
+                        ctx.fillStyle = '#38bdf8';
+                        ctx.fillText('ULT-PROOF' + bt(f.ultProofBy), x, y - 15);
+                    }
+                    ctx.restore();
+                }
+            }
+
+            function renderBossSelect(t) {
+                syncLobbyHtmlInputs(false);
+                btnTrainMenu.style.display = 'none';
+                drawMenuBackdrop(t, '#7c3aed');
+                drawButton(12, 10, 84, 30, '\u25C0 BACK', 'rgba(30,41,59,0.9)', '#94a3b8', '#fff', 12, () => { gameState = 'TITLE'; });
+
+                ctx.save();
+                ctx.textAlign = 'center';
+                const ts = fitFontSize('BOSS ARENA', W * 0.8, Math.min(54, Math.max(26, W * 0.05)), '"Black Ops One", sans-serif');
+                ctx.font = `400 ${ts}px "Black Ops One", sans-serif`;
+                ctx.lineWidth = 8; ctx.strokeStyle = '#090d16'; ctx.lineJoin = 'round';
+                ctx.strokeText('BOSS ARENA', W * 0.5, 66);
+                ctx.fillStyle = '#c4b5fd';
+                ctx.fillText('BOSS ARENA', W * 0.5, 66);
+                const sub = 'TEAM UP WITH A FRIEND  \u2022  DEFEAT A BOSS TO UNLOCK THEM FOR VERSUS';
+                ctx.font = `700 ${fitFontSize(sub, W * 0.92, 14, '"Chakra Petch", sans-serif', '700', 9)}px "Chakra Petch", sans-serif`;
+                ctx.fillStyle = '#e2e8f0';
+                ctx.fillText(sub, W * 0.5, 92);
+                ctx.restore();
+
+                const bosses = [];
+                FIGHTERS.forEach((d, i) => { if (d.boss) bosses.push(i); });
+                if (bossSel >= bosses.length) bossSel = 0;
+                const cw = Math.min(250, W * 0.42);
+                const ch = Math.max(210, Math.min(330, H * 0.46));
+                const gp = 18;
+                const total = bosses.length * (cw + gp) - gp;
+                const x0 = W * 0.5 - total * 0.5;
+                const y0 = 112;
+                bosses.forEach((fi, k) => {
+                    const d = FIGHTERS[fi];
+                    const x = x0 + k * (cw + gp);
+                    const sel = k === bossSel;
+                    drawGlassPanel(x, y0, cw, ch, 16, {
+                        accent: sel ? d.accent : 'rgba(148,163,184,0.5)',
+                        fillTop: 'rgba(40, 30, 72, 0.95)', fillMid: 'rgba(18, 14, 38, 0.96)', fillBot: 'rgba(8, 8, 20, 0.97)',
+                        glowAlpha: sel ? 0.8 : 0.25, glowBlur: sel ? 24 : 10, lineWidth: sel ? 2.8 : 1.4
+                    });
+                    ctx.save();
+                    const sc = Math.min((ch * 0.52) / d.height, 2.1);
+                    ctx.translate(x + cw * 0.5, y0 + ch * 0.66);
+                    ctx.scale(sc, sc);
+                    drawFighterArt(d, Math.floor(t), 'IDLE', false, 1);
+                    ctx.restore();
+                    ctx.save();
+                    ctx.textAlign = 'center';
+                    ctx.font = `400 ${fitFontSize(d.name, cw - 20, 22, '"Black Ops One", sans-serif', '400', 12)}px "Black Ops One", sans-serif`;
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillText(d.name, x + cw * 0.5, y0 + 28);
+                    ctx.font = '700 11px "Chakra Petch", sans-serif';
+                    ctx.fillStyle = d.accent;
+                    ctx.fillText(d.title.toUpperCase(), x + cw * 0.5, y0 + 46);
+                    const un = isBossUnlocked(d.id);
+                    ctx.fillStyle = un ? '#4ade80' : '#f87171';
+                    ctx.fillText(un ? 'UNLOCKED FOR VERSUS' : 'DEFEAT TO UNLOCK', x + cw * 0.5, y0 + ch - 14);
+                    ctx.restore();
+                    clickableRegions.push({ x: x, y: y0, w: cw, h: ch, onClick: () => { bossSel = k; } });
+                });
+
+                const by = y0 + ch + 20;
+                const bw = Math.min(300, W * 0.44);
+                const startBoss = (coop) => {
+                    const idx = bosses[bossSel];
+                    settings.bossFight = { idx: idx, id: FIGHTERS[idx].id, coop: coop };
+                    settings.mode = coop ? '2P' : '1P';
+                    lobbyState.type = 'LOCAL';
+                    lobbyState.role = 'HOST';
+                    lobbyState.p1Name = 'PLAYER 1';
+                    lobbyState.p2Name = 'PLAYER 2';
+                    pickingCPU = false;
+                    if (settings.p1FighterIdx >= rosterLen()) settings.p1FighterIdx = 0;
+                    if (settings.p2FighterIdx >= rosterLen()) settings.p2FighterIdx = 1;
+                    settings.p2Random = false;
+                    gameState = 'CHAR_SELECT';
+                };
+                drawButton(W * 0.5 - bw * 0.5, by + 62, bw, 44, '\uD83C\uDF10 ONLINE CO-OP', 'rgba(5, 150, 105, 0.92)', '#a7f3d0', '#ffffff', 15, () => {
+                    settings.bossFight = { idx: bosses[bossSel], id: FIGHTERS[bosses[bossSel]].id, coop: true };
+                    settings.mode = '2P';
+                    lobbyState.p1Ready = false;
+                    lobbyState.p2Ready = false;
+                    pickingCPU = false;
+                    if (settings.p1FighterIdx >= rosterLen()) settings.p1FighterIdx = 0;
+                    if (settings.p2FighterIdx >= rosterLen()) settings.p2FighterIdx = 1;
+                    gameState = 'LOBBY';
+                });
+                drawButton(W * 0.5 - bw - 8, by, bw, 50, '\uD83D\uDC64 SOLO CHALLENGE', 'rgba(220, 38, 38, 0.92)', '#facc15', '#ffffff', 16, () => startBoss(false));
+                drawButton(W * 0.5 + 8, by, bw, 50, '\uD83D\uDC65 CO-OP (2 PLAYERS)', 'rgba(37, 99, 235, 0.92)', '#38bdf8', '#ffffff', 16, () => startBoss(true));
+                ctx.save();
+                ctx.textAlign = 'center';
+                const note = 'CO-OP: P1 = WASD + J K L E U   \u2022   P2 = Arrows + , . / R-Ctrl Enter';
+                ctx.font = `700 ${fitFontSize(note, W * 0.94, 13, '"Chakra Petch", sans-serif', '700', 9)}px "Chakra Petch", sans-serif`;
+                ctx.fillStyle = '#93c5fd';
+                ctx.fillText(note, W * 0.5, by + 128);
+                ctx.restore();
+            }
+
             function startMatch(fromRemote = false) {
                 if (isTypingInInput()) {
                     document.activeElement.blur();
@@ -7086,13 +8198,17 @@
                 }
                 STAGES.forEach(stx => {
                     if (!stx._orig) stx._orig = { platforms: stx.platforms.slice(), blast: Object.assign({}, stx.blastZone) };
-                    stx.platforms = settings.omega ? stx._orig.platforms.filter(pp => pp.type === 'solid') : stx._orig.platforms.slice();
-                    const bm = settings.blast === 'WIDE' ? 1.25 : (settings.blast === 'TIGHT' ? 0.8 : 1);
+                    const sk = STAGE_SCALE;
+                    stx.platforms = (settings.omega ? stx._orig.platforms.filter(pp => pp.type === 'solid') : stx._orig.platforms.slice())
+                        .map(pp => Object.assign({}, pp, { x: pp.x * sk, y: pp.y * sk, w: pp.w * sk }));
+                    const bm = (settings.blast === 'WIDE' ? 1.25 : (settings.blast === 'TIGHT' ? 0.8 : 1)) * sk;
                     stx.blastZone = { left: stx._orig.blast.left * bm, right: stx._orig.blast.right * bm, top: stx._orig.blast.top * bm, bottom: stx._orig.blast.bottom * bm };
                 });
                 if (!fromRemote && settings.mode === '1P' && settings.p2Random) {
-                    settings.p2FighterIdx = Math.floor(Math.random() * FIGHTERS.length);
+                    settings.p2FighterIdx = Math.floor(Math.random() * rosterLen());
                 }
+                if (settings.p1FighterIdx >= rosterLen()) settings.p1FighterIdx = 0;
+                if (settings.p2FighterIdx >= rosterLen()) settings.p2FighterIdx = 0;
                 const p1Def = FIGHTERS[settings.p1FighterIdx];
                 const p2Def = FIGHTERS[settings.p2FighterIdx];
                 const isP2CPU = settings.mode !== '2P';
@@ -7104,6 +8220,26 @@
                     new Fighter(0, p1Def, -165, 60, false, p1Display),
                     new Fighter(1, p2Def, 165, 60, isP2CPU, p2Display)
                 ];
+
+                if (settings.bossFight) {
+                    fixBoss(settings.bossFight);
+                    const bd = FIGHTERS[settings.bossFight.idx];
+                    const coop = !!settings.bossFight.coop;
+                    fighters = [new Fighter(0, p1Def, coop ? -230 : -165, 60, false, p1Display)];
+                    if (coop) fighters.push(new Fighter(1, p2Def, -120, 60, false, p2Display));
+                    const boss = new Fighter(fighters.length, bd, 230, 60, true, 'BOSS ' + bd.name);
+                    boss.isBoss = true;
+                    boss.badge = 'BOSS';
+                    boss.badgeColor = '#7c3aed';
+                    fighters.forEach(h => { h.team = 0; });
+                    boss.team = 1;
+                    fighters.push(boss);
+                    showToast('BOSS: ' + bd.name + '  \u2022  LEVEL 9');
+                }
+                fighters.forEach(h => { if (h.def.id === 'mahoraga') h.abilityCharge = 0; });
+                worldCuts.length = 0;
+                jumpscare = null;
+                victoryCut = null;
 
                 projectiles = [];
                 gasterBlasters = [];
@@ -7756,6 +8892,19 @@
                             f.stocks--;
                             if (f.stocks > 0) {
                                 f.respawn();
+                            } else if (settings.bossFight) {
+                                f.state = 'DEAD';
+                                const heroes = fighters.filter(h => !h.isBoss);
+                                if (f.isBoss) {
+                                    winnerFighter = heroes.find(h => h.stocks > 0) || heroes[0];
+                                    gameEndTimer = 300;
+                                    slowMoFrames = 80;
+                                    onBossDefeated(f);
+                                } else if (heroes.every(h => h.stocks <= 0)) {
+                                    winnerFighter = fighters.find(h => h.isBoss) || fighters[0];
+                                    gameEndTimer = 150;
+                                    slowMoFrames = 80;
+                                }
                             } else {
                                 f.state = 'DEAD';
                                 winnerFighter = other || fighters[0];
@@ -7812,6 +8961,9 @@
                 }
 
                 matchTimer++;
+                if (settings.bossFight && matchTimer > 600 && matchTimer % 1800 === 0) {
+                    fighters.forEach(bf => { if (bf.isBoss && bf.stocks > 0 && !bf.finalSmashReady) { bf.finalSmashReady = true; bf.finalSmashMeter = 100; addTextPopup(bf.x, bf.y - bf.def.height - 70, 'BOSS ULT READY', '#ef4444'); } });
+                }
                 if (comboState.timer > 0) {
                     comboState.timer--;
                     if (comboState.timer === 0) {
@@ -7844,6 +8996,7 @@
 
                 if (fighters[0]) fighters[0].update(stage, p1Inp);
                 if (fighters[1]) fighters[1].update(stage, p2Inp);
+                if (fighters[2]) fighters[2].update(stage, p2Inp);
 
                 // Yugi's Duel Monster spirits and the Exodia backdrop
                 for (let i = yugiSpirits.length - 1; i >= 0; i--) {
@@ -7904,7 +9057,7 @@
                     }
 
                     if (p.homing) {
-                        const target = fighters.find(f => f !== p.owner && f.stocks > 0);
+                        const target = foeOf(p.owner);
                         if (target) {
                             const ang = Math.atan2((target.y - 36) - p.y, target.x - p.x);
                             p.vx += Math.cos(ang) * 0.45;
@@ -7927,7 +9080,7 @@
                         const rising = (p.maxLife - p.life) <= 14 && p.life > 6;
                         if (rising) {
                             for (const f of fighters) {
-                                if (f === p.owner || f.stocks <= 0 || p.hitTargets.has(f)) continue;
+                                if (f === p.owner || (p.owner && f.team === p.owner.team) || f.stocks <= 0 || p.hitTargets.has(f)) continue;
                                 if (Math.abs(f.x - p.x) > p.radius + f.def.width * 0.5) continue;
                                 if (f.y < p.y - 30 || f.y > p.y + 104) continue;
                                 p.hitTargets.add(f);
@@ -7953,7 +9106,7 @@
                         if (p.life % 14 === 0) spawnParticles(p.x + (Math.random() - 0.5) * p.radius * 1.5, p.y - 2, 1, '#fb923c', 0.5, 1.5, 18, 2.4);
                         if (p.rise <= 0) {
                             for (const f of fighters) {
-                                if (f === p.owner || f.stocks <= 0) continue;
+                                if (f === p.owner || (p.owner && f.team === p.owner.team) || f.stocks <= 0) continue;
                                 const key = f.index;
                                 if (p.cd[key] > 0) { p.cd[key]--; continue; }
                                 if (Math.abs(f.x - p.x) < p.radius + f.def.width * 0.35 && f.y > p.y - 48 && f.y < p.y + 40) {
@@ -7992,7 +9145,7 @@
                         }
                         if (p.t % 3 === 0) spawnParticles(p.x, p.y, 1, '#fecaca', 0.5, 1.5, 10, 2);
                         for (const f of fighters) {
-                            if (f === p.owner || f.stocks <= 0 || p.hitTargets.has(f)) continue;
+                            if (f === p.owner || (p.owner && f.team === p.owner.team) || f.stocks <= 0 || p.hitTargets.has(f)) continue;
                             if (Math.hypot(f.x - p.x, (f.y - 36) - p.y) < p.radius + f.def.width * 0.5) {
                                 p.hitTargets.add(f);
                                 applyHit(p.owner, f, {
@@ -8013,7 +9166,7 @@
                             p.vx = 0;
                             if (p.rise % 6 === 0) spawnParticles(p.x, p.y, 2, '#4d7c0f', 1, 4, 12, 2);
                         } else {
-                            const foe = fighters.find(f => f !== p.owner && f.stocks > 0);
+                            const foe = foeOf(p.owner);
                             if (foe) {
                                 const dx = foe.x - p.x;
                                 if (Math.abs(dx) > 18) {
@@ -8026,7 +9179,7 @@
                                 p.vx = 0;
                             }
                             for (const f of fighters) {
-                                if (f === p.owner || f.stocks <= 0) continue;
+                                if (f === p.owner || (p.owner && f.team === p.owner.team) || f.stocks <= 0) continue;
                                 const key = f.index;
                                 if (p.cd[key] > 0) { p.cd[key]--; continue; }
                                 if (Math.abs(f.x - p.x) < 30 + f.def.width * 0.5 && Math.abs(f.y - p.y) < 60) {
@@ -8042,7 +9195,7 @@
                         // Stationary dimensional sphere hits once per target
                         if (!p.hitTargets) p.hitTargets = new Set();
                         for (const f of fighters) {
-                            if (f === p.owner || f.stocks <= 0 || p.hitTargets.has(f)) continue;
+                            if (f === p.owner || (p.owner && f.team === p.owner.team) || f.stocks <= 0 || p.hitTargets.has(f)) continue;
                             if (Math.hypot(f.x - p.x, (f.y - 36) - p.y) < p.radius + f.def.width * 0.45) {
                                 p.hitTargets.add(f);
                                 applyHit(p.owner, f, {
@@ -8056,7 +9209,7 @@
                         }
                     } else {
                         for (const f of fighters) {
-                            if (f === p.owner || f.stocks <= 0) continue;
+                            if (f === p.owner || (p.owner && f.team === p.owner.team) || f.stocks <= 0) continue;
                             if (Math.hypot(f.x - p.x, (f.y - 36) - p.y) < p.radius + f.def.width * 0.5) {
                                 if (f.def.id === 'sans' && f.invulnTimer > 0 && f.state === 'DODGE') {
                                     sfx.sfxSansVoice();
@@ -8118,7 +9271,7 @@
                         const sin = Math.sin(gb.angle);
 
                         for (const f of fighters) {
-                            if (f === gb.owner || f.stocks <= 0 || gb.hitTargets.has(f)) continue;
+                            if (f === gb.owner || (gb.owner && f.team === gb.owner.team) || f.stocks <= 0 || gb.hitTargets.has(f)) continue;
                             const dx = f.x - gb.x;
                             const dy = (f.y - 36) - gb.y;
                             const along = dx * cos + dy * sin;
@@ -8205,9 +9358,11 @@
             function updateCamera() {
                 const alive = fighters.filter(f => f.stocks > 0);
                 if (alive.length >= 2) {
-                    const midX = (alive[0].x + alive[1].x) * 0.5;
-                    const midY = ((alive[0].y + alive[1].y) * 0.5) - 40;
-                    const dist = Math.hypot(alive[0].x - alive[1].x, alive[0].y - alive[1].y);
+                    const minX = Math.min(...alive.map(f => f.x)), maxX = Math.max(...alive.map(f => f.x));
+                    const minY = Math.min(...alive.map(f => f.y)), maxY = Math.max(...alive.map(f => f.y));
+                    const midX = (minX + maxX) * 0.5;
+                    const midY = ((minY + maxY) * 0.5) - 40;
+                    const dist = Math.hypot(maxX - minX, maxY - minY);
                     const viewScale = Math.max(0.94, Math.min(1.18, W / 1400));
                     const targetZoom = Math.max(0.8, Math.min(1.4, (840 / (dist + 430)) * viewScale));
 
@@ -9709,10 +10864,71 @@
                     ctx.fillStyle = floorHaze;
                     ctx.fillRect(0, H * 0.58, W, H * 0.42);
                     ctx.restore();
+                } else if (stage.id === 'divine_court') {
+                    ctx.save();
+                    const cx = W * 0.5, cy = H * 0.38;
+                    const R = Math.min(W, H) * 0.36;
+                    const abyss = ctx.createRadialGradient(cx, cy, 10, cx, cy, Math.max(W, H) * 0.7);
+                    abyss.addColorStop(0, 'rgba(14, 60, 70, 0.55)');
+                    abyss.addColorStop(0.45, 'rgba(3, 20, 24, 0.5)');
+                    abyss.addColorStop(1, 'rgba(0, 0, 0, 0.75)');
+                    ctx.fillStyle = abyss;
+                    ctx.fillRect(0, 0, W, H);
+                    // colossal dharma wheel, turning slowly behind the arena
+                    ctx.translate(cx, cy);
+                    ctx.rotate(t * 0.0035);
+                    ctx.globalCompositeOperation = 'lighter';
+                    ctx.lineCap = 'round';
+                    for (const [rr, col, lw] of [[R, 'rgba(56,189,248,0.30)', 10], [R * 0.72, 'rgba(34,197,94,0.22)', 5], [R * 0.16, 'rgba(56,189,248,0.4)', 6]]) {
+                        ctx.strokeStyle = col; ctx.lineWidth = lw;
+                        ctx.beginPath(); ctx.arc(0, 0, rr, 0, Math.PI * 2); ctx.stroke();
+                    }
+                    for (let k = 0; k < 8; k++) {
+                        const a = k * Math.PI / 4;
+                        ctx.strokeStyle = 'rgba(125,211,252,0.28)'; ctx.lineWidth = 7;
+                        ctx.beginPath(); ctx.moveTo(Math.cos(a) * R * 0.16, Math.sin(a) * R * 0.16); ctx.lineTo(Math.cos(a) * R, Math.sin(a) * R); ctx.stroke();
+                        const og = ctx.createRadialGradient(Math.cos(a) * R * 1.12, Math.sin(a) * R * 1.12, 2, Math.cos(a) * R * 1.12, Math.sin(a) * R * 1.12, R * 0.12);
+                        og.addColorStop(0, k % 2 ? 'rgba(134,239,172,0.85)' : 'rgba(186,230,253,0.85)');
+                        og.addColorStop(1, 'rgba(0,0,0,0)');
+                        ctx.fillStyle = og;
+                        ctx.beginPath(); ctx.arc(Math.cos(a) * R * 1.12, Math.sin(a) * R * 1.12, R * 0.12, 0, Math.PI * 2); ctx.fill();
+                    }
+                    ctx.restore();
+                    ctx.save();
+                    // ruined stone gate pillars
+                    for (const side of [-1, 1]) {
+                        const px = W * (0.5 + side * 0.36);
+                        const pg = ctx.createLinearGradient(px - 24, 0, px + 24, 0);
+                        pg.addColorStop(0, 'rgba(2,10,14,0.95)');
+                        pg.addColorStop(0.5, 'rgba(9,32,38,0.95)');
+                        pg.addColorStop(1, 'rgba(2,10,14,0.95)');
+                        ctx.fillStyle = pg;
+                        ctx.fillRect(px - 26, H * 0.12, 52, H * 0.8);
+                        ctx.fillStyle = 'rgba(56,189,248,0.16)';
+                        ctx.fillRect(px - 30, H * 0.12, 60, 10);
+                        ctx.fillStyle = 'rgba(34,197,94,0.35)';
+                        ctx.fillRect(px - 2, H * 0.2 + ((t * 1.2) % (H * 0.5)), 4, 22);
+                    }
+                    // drifting shards of cut air
+                    ctx.globalCompositeOperation = 'lighter';
+                    for (let k = 0; k < 22; k++) {
+                        const sx = (k * 151 + t * (0.3 + (k % 4) * 0.12)) % (W + 80) - 40;
+                        const sy = H * 0.92 - ((k * 83 + t * (0.5 + (k % 5) * 0.2)) % (H * 0.85));
+                        ctx.fillStyle = k % 2 ? 'rgba(56,189,248,0.35)' : 'rgba(34,197,94,0.3)';
+                        ctx.save(); ctx.translate(sx, sy); ctx.rotate(k + t * 0.01);
+                        ctx.fillRect(-1, -9 - (k % 3) * 4, 2, 18 + (k % 3) * 8);
+                        ctx.restore();
+                    }
+                    const mist = ctx.createLinearGradient(0, H * 0.6, 0, H);
+                    mist.addColorStop(0, 'rgba(34,197,94,0)');
+                    mist.addColorStop(1, 'rgba(14,116,144,0.28)');
+                    ctx.fillStyle = mist;
+                    ctx.fillRect(0, H * 0.6, W, H * 0.4);
+                    ctx.restore();
                 }
 
                 // Subtle Horizon Arena Ring
-                if (stage.id !== 'northern_cave') {
+                if (stage.id !== 'northern_cave' && stage.id !== 'divine_court') {
                     ctx.save();
                     ctx.strokeStyle = stage.themeColor;
                     ctx.globalAlpha = 0.18;
@@ -9764,6 +10980,10 @@
                             underGrad.addColorStop(0, '#0d3a30');
                             underGrad.addColorStop(0.4, '#0a2622');
                             underGrad.addColorStop(1, '#01060a');
+                        } else if (id === 'divine_court') {
+                            underGrad.addColorStop(0, '#0b2f3d');
+                            underGrad.addColorStop(0.5, '#06201a');
+                            underGrad.addColorStop(1, '#010608');
                         } else {
                             underGrad.addColorStop(0, '#1e293b');
                             underGrad.addColorStop(1, '#040711');
@@ -10861,6 +12081,270 @@
                         ctx.restore();
                     }
                     ctx.restore();
+                } else if (id === 'mahoraga') {
+                    const ink = '#0b0f14', skin = '#e8edf0', shade = '#c2cbd1', cloth = '#2c3a39', gold = '#d4a72c';
+                    const prog = Math.max(0, Math.min(1, options.moveProgress || 0));
+                    const isSpec = state === 'SPECIAL';
+                    const at = options.attackType || '';
+                    const mvN = isSpec && at === 'NEUTRAL_SPECIAL', mvS = isSpec && at === 'SIDE_SPECIAL';
+                    const mvU = isSpec && at === 'UP_SPECIAL', mvD = isSpec && at === 'DOWN_SPECIAL';
+                    const sY = -h * 0.7 - bob, hipY = -h * 0.42 - bob * 0.4, headY = -h + 17 - bob;
+                    const fist = (x, y, r) => {
+                        ctx.fillStyle = skin; ctx.strokeStyle = ink; ctx.lineWidth = 1.6;
+                        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                        ctx.beginPath(); ctx.moveTo(x - r * 0.2, y - r * 0.7); ctx.lineTo(x - r * 0.2, y + r * 0.2); ctx.stroke();
+                    };
+                    // legs
+                    for (const lg of [{ x: -12, s: runCycle }, { x: 12, s: -runCycle }]) {
+                        const fx = lg.x + lg.s * 10, fy = -4 - Math.max(0, lg.s) * 6;
+                        artCapsule(ctx, lg.x, hipY, fx, fy - 6, 9.5, skin, ink, 1.6);
+                        ctx.fillStyle = skin; ctx.strokeStyle = ink; ctx.lineWidth = 1.6;
+                        ctx.beginPath(); ctx.ellipse(fx + 6, fy, 12, 4.8, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                        ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 3;
+                        ctx.beginPath(); ctx.ellipse(fx, fy - 12, 10, 3, 0, 0, Math.PI * 2); ctx.stroke();
+                    }
+                    // hakama
+                    ctx.fillStyle = cloth; ctx.strokeStyle = ink; ctx.lineWidth = 1.8;
+                    ctx.beginPath();
+                    ctx.moveTo(-23, hipY - 8); ctx.lineTo(23, hipY - 8);
+                    ctx.lineTo(31 + runCycle * 3, -26); ctx.lineTo(-31 - runCycle * 3, -26);
+                    ctx.closePath(); ctx.fill(); ctx.stroke();
+                    ctx.beginPath(); ctx.moveTo(0, hipY); ctx.lineTo(0, -26); ctx.stroke();
+                    // sash
+                    ctx.fillStyle = '#d7dcdf';
+                    ctx.beginPath(); ctx.roundRect(-24, hipY - 14, 48, 11, 3); ctx.fill(); ctx.stroke();
+                    ctx.beginPath(); ctx.moveTo(8, hipY - 3); ctx.lineTo(16, hipY + 14); ctx.lineTo(7, hipY + 12); ctx.closePath(); ctx.fill(); ctx.stroke();
+                    // torso
+                    ctx.fillStyle = skin; ctx.strokeStyle = ink; ctx.lineWidth = 1.8;
+                    ctx.beginPath();
+                    ctx.moveTo(-33, sY + 2);
+                    ctx.quadraticCurveTo(0, sY - 12, 33, sY + 2);
+                    ctx.quadraticCurveTo(28, sY + 26, 21, hipY - 10);
+                    ctx.lineTo(-21, hipY - 10);
+                    ctx.quadraticCurveTo(-28, sY + 26, -33, sY + 2);
+                    ctx.closePath(); ctx.fill(); ctx.stroke();
+                    ctx.strokeStyle = shade; ctx.lineWidth = 1.4;
+                    ctx.beginPath(); ctx.moveTo(0, sY + 6); ctx.lineTo(0, hipY - 12); ctx.stroke();
+                    for (let r = 0; r < 3; r++) {
+                        const ay = sY + 28 + r * 9;
+                        ctx.beginPath(); ctx.moveTo(-12, ay); ctx.lineTo(12, ay); ctx.stroke();
+                    }
+                    ctx.beginPath(); ctx.arc(-14, sY + 14, 11, 0.2, Math.PI - 0.4); ctx.stroke();
+                    ctx.beginPath(); ctx.arc(14, sY + 14, 11, 0.4, Math.PI - 0.2); ctx.stroke();
+                    ctx.fillStyle = ink;
+                    for (let k = -2; k <= 2; k++) { ctx.beginPath(); ctx.arc(k * 4.5, sY + 4 + Math.abs(k) * 1.2, 1.5, 0, Math.PI * 2); ctx.fill(); }
+                    // head: sweeping crescent horn, winged frills, brow ridge, wide grin
+                    ctx.fillStyle = shade; ctx.strokeStyle = ink; ctx.lineWidth = 1.8;
+                    ctx.beginPath();
+                    ctx.moveTo(-4, headY - 10);
+                    ctx.bezierCurveTo(-40, headY - 20, -44, headY - 62, -12, headY - 78);
+                    ctx.bezierCurveTo(-34, headY - 56, -26, headY - 30, 4, headY - 20);
+                    ctx.closePath(); ctx.fill(); ctx.stroke();
+                    for (const sd of [-1, 1]) {
+                        ctx.fillStyle = skin;
+                        ctx.beginPath();
+                        ctx.moveTo(sd * 8 + 3, headY - 6);
+                        ctx.lineTo(sd * 46 + 3, headY - 22 + Math.sin(animFrame * 0.08) * 1.5);
+                        ctx.lineTo(sd * 40 + 3, headY - 8);
+                        ctx.lineTo(sd * 30 + 3, headY + 2);
+                        ctx.lineTo(sd * 10 + 3, headY + 6);
+                        ctx.closePath(); ctx.fill(); ctx.stroke();
+                        ctx.strokeStyle = shade; ctx.lineWidth = 1;
+                        for (let k = 1; k <= 3; k++) { ctx.beginPath(); ctx.moveTo(sd * (10 + k * 7) + 3, headY - 4 - k); ctx.lineTo(sd * (14 + k * 8) + 3, headY - 14 - k * 1.5); ctx.stroke(); }
+                        ctx.strokeStyle = ink; ctx.lineWidth = 1.8;
+                    }
+                    ctx.fillStyle = skin;
+                    ctx.beginPath(); ctx.ellipse(3, headY, 14, 16, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                    ctx.fillStyle = shade;
+                    ctx.beginPath(); ctx.moveTo(-11, headY - 6); ctx.lineTo(3, headY - 12); ctx.lineTo(17, headY - 6); ctx.lineTo(3, headY - 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+                    ctx.fillStyle = '#ffffff';
+                    ctx.beginPath(); ctx.roundRect(-6, headY + 3, 18, 9, 3); ctx.fill(); ctx.stroke();
+                    for (let k = 0; k < 6; k++) { ctx.beginPath(); ctx.moveTo(-3 + k * 3.2, headY + 3); ctx.lineTo(-3 + k * 3.2, headY + 12); ctx.stroke(); }
+                    // adaptation wheel: eight spokes, eight orbs; turns a full revolution each time he adapts
+                    const wcx = 3, wcy = headY - 46, wr = 13;
+                    const wAng = options.adaptSpin || 0;
+                    const glow = (options.adaptSpin || 0) % (Math.PI * 2) > 0.01 || isSpec;
+                    ctx.save();
+                    ctx.translate(wcx, wcy); ctx.rotate(wAng + animFrame * 0.006);
+                    ctx.shadowColor = gold; ctx.shadowBlur = glow ? 18 : 6;
+                    ctx.strokeStyle = '#f1ead0'; ctx.fillStyle = '#f1ead0'; ctx.lineCap = 'round';
+                    ctx.lineWidth = 3;
+                    ctx.beginPath(); ctx.arc(0, 0, wr, 0, Math.PI * 2); ctx.stroke();
+                    ctx.beginPath(); ctx.arc(0, 0, 3.2, 0, Math.PI * 2); ctx.fill();
+                    ctx.lineWidth = 2.2;
+                    for (let k = 0; k < 8; k++) {
+                        const a = k * Math.PI / 4;
+                        ctx.beginPath(); ctx.moveTo(Math.cos(a) * 3, Math.sin(a) * 3); ctx.lineTo(Math.cos(a) * (wr + 3), Math.sin(a) * (wr + 3)); ctx.stroke();
+                    }
+                    for (let k = 0; k < 8; k++) {
+                        const a = k * Math.PI / 4;
+                        ctx.fillStyle = '#ffffff'; ctx.strokeStyle = ink; ctx.lineWidth = 1.3;
+                        ctx.beginPath(); ctx.arc(Math.cos(a) * (wr + 7), Math.sin(a) * (wr + 7), 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                    }
+                    ctx.restore();
+                    // arms and sword
+                    const drawSword = (hx, hy, ang) => {
+                        ctx.save(); ctx.translate(hx, hy); ctx.rotate(ang);
+                        ctx.fillStyle = '#1f2937'; ctx.strokeStyle = ink; ctx.lineWidth = 1.4;
+                        ctx.fillRect(-3, -8, 6, 14); ctx.strokeRect(-3, -8, 6, 14);
+                        ctx.fillStyle = '#9aa7b2';
+                        ctx.beginPath(); ctx.moveTo(-2.4, 6); ctx.lineTo(2.4, 6); ctx.lineTo(1.2, 78); ctx.lineTo(0, 86); ctx.lineTo(-1.2, 78); ctx.closePath(); ctx.fill(); ctx.stroke();
+                        ctx.restore();
+                    };
+                    const bandArm = (x1, y1, x2, y2) => {
+                        artCapsule(ctx, x1, y1, x2, y2, 8.5, skin, ink, 1.6);
+                        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+                        artCapsule(ctx, mx, my, x2, y2, 9, '#f1f3f5', ink, 1.3);
+                        ctx.strokeStyle = shade; ctx.lineWidth = 1.2;
+                        for (let k = 1; k < 5; k++) {
+                            const px = mx + (x2 - mx) * k / 5, py = my + (y2 - my) * k / 5;
+                            ctx.beginPath(); ctx.moveTo(px - 8, py + 2); ctx.lineTo(px + 8, py - 2); ctx.stroke();
+                        }
+                    };
+                    let bx, by, bex, bey, fx2, fy2, fex, fey, swAng = 0.12, showSword = true;
+                    bx = -30; by = sY + 6;
+                    bex = -36; bey = sY + 28;
+                    fx2 = 30; fy2 = sY + 6;
+                    fex = 36; fey = sY + 28;
+                    let bhx = -34 + runCycle * 5, bhy = sY + 52, fhx = 38 - runCycle * 5, fhy = sY + 50;
+                    if (mvS) {
+                        const s1 = Math.sin(animFrame * 1.6);
+                        fhx = 40 + (s1 > 0 ? 22 : 4); fhy = sY + 22; fex = 34; fey = sY + 20;
+                        bhx = 40 + (s1 > 0 ? 4 : 22); bhy = sY + 34; bex = 28; bey = sY + 32; bx = 24; by = sY + 10;
+                        showSword = false;
+                        ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 2;
+                        for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.moveTo(60, sY + 10 + k * 9); ctx.lineTo(84 + (animFrame * 7 + k * 9) % 12, sY + 10 + k * 9); ctx.stroke(); }
+                    } else if (mvN) {
+                        const a = -2.5 + prog * 3.4;
+                        bhx = 18 + Math.cos(a) * 6; bhy = sY - 14 + Math.sin(a) * 6; bex = -4; bey = sY - 18;
+                        bx = 22; by = sY + 4; swAng = a + Math.PI / 2 - 0.2;
+                        fhx = 20; fhy = sY + 14; fex = 30; fey = sY + 20;
+                        if (prog > 0.35) {
+                            ctx.save(); ctx.strokeStyle = 'rgba(248,250,252,0.85)'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+                            ctx.beginPath(); ctx.arc(10, sY - 10, 76, -2.2, 0.5 * prog); ctx.stroke(); ctx.restore();
+                        }
+                    } else if (mvU) {
+                        bhx = -16; bhy = sY - 36; bex = -26; bey = sY - 14;
+                        fhx = 18; fhy = sY - 38; fex = 28; fey = sY - 14;
+                        swAng = -0.1; by = sY; fy2 = sY;
+                    } else if (mvD) {
+                        fhx = 14; fhy = sY + 20; fex = 30; fey = sY + 20;
+                        bhx = 10; bhy = sY + 30; bex = -26; bey = sY + 28; bx = -26; by = sY + 6;
+                        swAng = 1.5;
+                        ctx.save(); ctx.strokeStyle = gold; ctx.lineWidth = 3; ctx.shadowColor = gold; ctx.shadowBlur = 14;
+                        ctx.beginPath(); ctx.arc(10, sY + 26, 52 + Math.sin(animFrame * 0.5) * 3, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+                    } else if (state === 'ATTACK') {
+                        const sw = Math.sin(prog * Math.PI);
+                        fhx = 38 + sw * 26; fhy = sY + 18; fex = 34; fey = sY + 20;
+                    }
+                    bandArm(bx, by, bex, bey);
+                    artCapsule(ctx, bex, bey, bhx, bhy, 8.5, '#f1f3f5', ink, 1.3);
+                    artCapsule(ctx, fx2, fy2, fex, fey, 9.5, skin, ink, 1.6);
+                    artCapsule(ctx, fex, fey, fhx, fhy, 9, skin, ink, 1.6);
+                    if (showSword) drawSword(bhx, bhy, swAng);
+                    fist(bhx, bhy, 7.5);
+                    fist(fhx, fhy, 9);
+                    ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 3.2;
+                    for (const wr of [{ x: bhx, y: bhy - 12 }, { x: fhx, y: fhy - 12 }]) { ctx.beginPath(); ctx.arc(wr.x, wr.y, 6, 0, Math.PI * 2); ctx.stroke(); }
+                } else if (id === 'sonicexe') {
+                    const ink = '#1a1204', blue = '#f2b705', blueHi = '#ffe14d', gold = '#fbbf24', peach = '#e8c9a0', red = '#ef4444';
+                    const prog = Math.max(0, Math.min(1, options.moveProgress || 0));
+                    const isSpec = state === 'SPECIAL', isFS = state === 'FINAL_SMASH';
+                    const at = options.attackType || '';
+                    const mvN = isSpec && at === 'NEUTRAL_SPECIAL', mvS = isSpec && at === 'SIDE_SPECIAL';
+                    const mvU = isSpec && at === 'UP_SPECIAL', mvD = isSpec && at === 'DOWN_SPECIAL';
+                    const spin = animFrame * 0.55;
+                    if (options.exeBall || ((mvU) && prog < 0.3)) {
+                        // spinning ball form
+                        ctx.save();
+                        ctx.translate(0, -h * 0.4);
+                        ctx.rotate(spin);
+                        ctx.shadowColor = red; ctx.shadowBlur = 16;
+                        ctx.fillStyle = blue; ctx.strokeStyle = ink; ctx.lineWidth = 2;
+                        for (let k = 0; k < 8; k++) {
+                            const a = k * Math.PI / 4;
+                            ctx.beginPath();
+                            ctx.moveTo(Math.cos(a - 0.35) * 18, Math.sin(a - 0.35) * 18);
+                            ctx.lineTo(Math.cos(a) * 36, Math.sin(a) * 36);
+                            ctx.lineTo(Math.cos(a + 0.35) * 18, Math.sin(a + 0.35) * 18);
+                            ctx.closePath(); ctx.fill(); ctx.stroke();
+                        }
+                        ctx.beginPath(); ctx.arc(0, 0, 21, 0, Math.PI * 2); ctx.fillStyle = blueHi; ctx.fill(); ctx.stroke();
+                        ctx.fillStyle = red;
+                        ctx.beginPath(); ctx.arc(5, -4, 4, 0, Math.PI * 2); ctx.fill();
+                        ctx.restore();
+                    } else {
+                        const bobY = (state === 'RUN') ? Math.abs(runCycle) * 3 : 0;
+                        ctx.shadowColor = '#fde047'; ctx.shadowBlur = 8;
+                        const hipY = -h * 0.36 - bobY, sY = -h * 0.66 - bobY, headY = -h + 22 - bobY;
+                        ctx.save();
+                        if (mvS && prog > 0.12) { ctx.translate(0, -h * 0.4); ctx.rotate(0.95); ctx.translate(0, h * 0.4); }
+                        if (isFS) { ctx.shadowColor = red; ctx.shadowBlur = 22; }
+                        // back quills
+                        ctx.fillStyle = blue; ctx.strokeStyle = ink; ctx.lineWidth = 1.8;
+                        for (const q of [[-8, -6, -42, -12], [-10, 4, -46, 8], [-6, 12, -38, 26], [0, -14, -22, -34]]) {
+                            ctx.beginPath();
+                            ctx.moveTo(q[0] + 4, headY + q[1] - 7); ctx.lineTo(q[2], headY + q[3]); ctx.lineTo(q[0] + 4, headY + q[1] + 8);
+                            ctx.closePath(); ctx.fill(); ctx.stroke();
+                            ctx.fillStyle = '#b45309'; ctx.beginPath(); ctx.arc(q[2] + 2, headY + q[3], 2, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = blue;
+                        }
+                        // legs + shoes
+                        for (const lg of [{ x: -7, s: runCycle }, { x: 8, s: -runCycle }]) {
+                            const fx = lg.x + lg.s * 11, fy = -5 - Math.max(0, lg.s) * 7;
+                            artCapsule(ctx, lg.x, hipY, fx, fy - 6, 5.5, blue, ink, 1.6);
+                            ctx.fillStyle = '#7f1d1d'; ctx.strokeStyle = ink; ctx.lineWidth = 1.6;
+                            ctx.beginPath(); ctx.ellipse(fx + 4, fy, 11, 6, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                            ctx.fillStyle = '#e5e7eb'; ctx.fillRect(fx - 4, fy - 5, 5, 6);
+                        }
+                        // torso
+                        ctx.fillStyle = blue; ctx.strokeStyle = ink; ctx.lineWidth = 1.8;
+                        ctx.beginPath(); ctx.ellipse(0, (sY + hipY) / 2, 13, (hipY - sY) / 2 + 6, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                        ctx.fillStyle = peach;
+                        ctx.beginPath(); ctx.ellipse(4, (sY + hipY) / 2 + 3, 7, (hipY - sY) / 2 - 2, 0, 0, Math.PI * 2); ctx.fill();
+                        // head
+                        ctx.fillStyle = blue; ctx.strokeStyle = ink; ctx.lineWidth = 1.8;
+                        ctx.beginPath(); ctx.moveTo(-4, headY - 12); ctx.lineTo(0, headY - 32); ctx.lineTo(8, headY - 13); ctx.closePath(); ctx.fill(); ctx.stroke();
+                        ctx.beginPath(); ctx.moveTo(8, headY - 13); ctx.lineTo(16, headY - 30); ctx.lineTo(18, headY - 8); ctx.closePath(); ctx.fill(); ctx.stroke();
+                        ctx.beginPath(); ctx.arc(2, headY, 17, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                        ctx.fillStyle = peach;
+                        ctx.beginPath(); ctx.ellipse(10, headY + 5, 11, 9, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                        // eyes: black pits, glowing red pupils, bleeding
+                        ctx.fillStyle = '#000';
+                        ctx.beginPath(); ctx.ellipse(8, headY - 6, 6, 8, 0.1, 0, Math.PI * 2); ctx.fill();
+                        ctx.beginPath(); ctx.ellipse(-3, headY - 5, 4.5, 7, -0.1, 0, Math.PI * 2); ctx.fill();
+                        ctx.save();
+                        ctx.shadowColor = red; ctx.shadowBlur = 14; ctx.fillStyle = '#ff2222';
+                        ctx.beginPath(); ctx.arc(9, headY - 5, 2.4, 0, Math.PI * 2); ctx.fill();
+                        ctx.beginPath(); ctx.arc(-2, headY - 4, 2, 0, Math.PI * 2); ctx.fill();
+                        ctx.restore();
+                        ctx.fillStyle = '#991b1b';
+                        ctx.fillRect(7, headY + 1, 2.4, 14 + Math.sin(animFrame * 0.1) * 2);
+                        ctx.fillRect(-3.5, headY + 1, 2, 11);
+                        // grin
+                        ctx.fillStyle = '#000';
+                        ctx.beginPath(); ctx.ellipse(12, headY + 11, 9, 4.6 + (mvS || isFS ? 3 : 0), 0.05, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                        ctx.fillStyle = '#fff';
+                        for (let k = 0; k < 5; k++) { ctx.beginPath(); ctx.moveTo(5 + k * 3.6, headY + 8); ctx.lineTo(6.8 + k * 3.6, headY + 12.5); ctx.lineTo(8.6 + k * 3.6, headY + 8); ctx.fill(); }
+                        // arms: white gloves
+                        let ah = { x: 16, y: sY + 24 }, bh = { x: -14, y: sY + 24 };
+                        if (state === 'RUN') { ah = { x: 14 + runCycle * 10, y: sY + 22 }; bh = { x: -14 - runCycle * 10, y: sY + 22 }; }
+                        if (mvN) { ah = { x: 14 + prog * 18, y: sY + 8 - prog * 14 }; bh = { x: -8, y: sY + 26 }; }
+                        if (mvS) { ah = { x: 26, y: sY + 4 }; bh = { x: 22, y: sY + 12 }; }
+                        if (mvD) { ah = { x: 14, y: -6 }; bh = { x: 4, y: -4 }; }
+                        if (isFS) { ah = { x: 30, y: sY - 6 }; bh = { x: -30, y: sY - 6 }; }
+                        for (const hnd of [bh, ah]) {
+                            artCapsule(ctx, hnd === ah ? 7 : -7, sY + 2, hnd.x, hnd.y, 4.4, blue, ink, 1.5);
+                            ctx.fillStyle = '#f1f5f9'; ctx.strokeStyle = ink; ctx.lineWidth = 1.6;
+                            ctx.beginPath(); ctx.arc(hnd.x, hnd.y, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                        }
+                        if (options.exeCoin) {
+                            ctx.save(); ctx.shadowColor = gold; ctx.shadowBlur = 10;
+                            ctx.fillStyle = gold; ctx.strokeStyle = '#7c4a03'; ctx.lineWidth = 1.6;
+                            ctx.beginPath(); ctx.arc(ah.x + 4, ah.y - 12, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                            ctx.restore();
+                        }
+                        ctx.restore();
+                    }
                 } else if (id === 'hornet') {
                     const ink = '#05060c';
                     const prog = Math.max(0, Math.min(1, options.moveProgress || 0));
@@ -15366,7 +16850,7 @@
                 const baseY = toSY(platTop) + 44;
                 const s = Math.max(1.7, Math.min(2.45, H / 300));
                 const alpha = Math.min(1, ease * 1.2) * fade;
-                const foe = fx.owner ? fighters.find(t => t !== fx.owner && t.stocks > 0) : fighters[1];
+                const foe = fx.owner ? foeOf(fx.owner) : fighters[1];
                 const handLocal = { x: 101, y: -90 };
                 // Turn the Forbidden One so his blasting palm always faces the opponent
                 const flip = (foe && toSX(foe.x) < baseX) ? -1 : 1;
@@ -15797,7 +17281,7 @@
                 const baseY = toSY(platTop) + 44;
                 const s = Math.max(1.7, Math.min(2.45, H / 300));
                 const drop = (1 - ease) * 300;
-                const foe = fx.owner ? fighters.find(t => t !== fx.owner && t.stocks > 0) : fighters[1];
+                const foe = fx.owner ? foeOf(fx.owner) : fighters[1];
                 const flip = (foe && toSX(foe.x) < baseX) ? -1 : 1;
                 const shoulder = { x: 40, y: -88 };
                 const goalX = foe ? ((toSX(foe.x) - baseX) / s) * flip : 140;
@@ -16461,6 +17945,9 @@
                     axeOut,
                     attackType: f.state === 'ATTACK' || f.state === 'SPECIAL' ? f.attackType : '',
                     moveProgress: f.maxMoveTimer > 0 ? (1 - f.stateTimer / f.maxMoveTimer) : 0,
+                    adaptSpin: f.spin || 0,
+                    exeBall: !!f.exeBall,
+                    exeCoin: !!f.exeCoin,
                     gasterCharge: f.gasterCharge || 0,
                     wumbo: (f.wumboTimer || 0) > 0,
                     armsUp: !!f.sansGrab,
@@ -17198,6 +18685,14 @@
                         ctx.lineTo(-8, 6);
                         ctx.closePath();
                         ctx.fill();
+                    } else if (p.type === 'exe_coin') {
+                        const sp = Math.abs(Math.cos(frameTick * 0.45 + p.x * 0.05));
+                        ctx.fillStyle = '#facc15'; ctx.strokeStyle = '#7c4a03'; ctx.lineWidth = 2.2;
+                        ctx.shadowColor = '#facc15'; ctx.shadowBlur = 12;
+                        ctx.beginPath(); ctx.ellipse(0, 0, p.radius * (0.3 + 0.7 * sp), p.radius, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                        ctx.shadowBlur = 0;
+                        ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 1.4;
+                        ctx.beginPath(); ctx.ellipse(0, 0, p.radius * (0.3 + 0.7 * sp) * 0.6, p.radius * 0.6, 0, 0, Math.PI * 2); ctx.stroke();
                     } else if (p.type === 'slash') {
                         ctx.rotate(Math.atan2(p.vy, p.vx));
                         ctx.strokeStyle = p.color || '#facc15';
@@ -17925,7 +19420,7 @@
                 const mins = Math.floor((matchTimer / 60) / 60);
                 const secs = Math.floor((matchTimer / 60) % 60);
                 const timeStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-                const modeLabel = settings.mode === 'TRAINING' ? 'TRAINING LAB' : (settings.mode === '2P' ? '2P BATTLE' : '1P VS CPU');
+                const modeLabel = settings.bossFight ? ('BOSS: ' + FIGHTERS[settings.bossFight.idx].name) : (settings.mode === 'TRAINING' ? 'TRAINING LAB' : (settings.mode === '2P' ? '2P BATTLE' : '1P VS CPU'));
                 const stageName = STAGES[settings.stageIdx].name;
 
                 const pillDY = W < 560 ? 46 : 0;
@@ -18014,7 +19509,7 @@
                 const cardY = H - cardH - 16;
 
                 fighters.forEach((f, idx) => {
-                    const cardX = idx === 0 ? Math.max(16, W * 0.25 - cardW * 0.5) : Math.min(W - cardW - 16, W * 0.75 - cardW * 0.5);
+                    const cardX = fighters.length >= 3 ? Math.max(8, Math.min(W - cardW - 8, W * (0.17 + idx * 0.33) - cardW * 0.5)) : (idx === 0 ? Math.max(16, W * 0.25 - cardW * 0.5) : Math.min(W - cardW - 16, W * 0.75 - cardW * 0.5));
                     const shakeX = f.damageShake > 0 ? (Math.random() - 0.5) * 6 : 0;
                     const shakeY = f.damageShake > 0 ? (Math.random() - 0.5) * 6 : 0;
 
@@ -18500,10 +19995,10 @@
 
                 // Fighter Cycle Controls
                 drawButton(mx + 20, my + 48, 44, 36, '◀', '#1e293b', f.accent, '#fff', 16, () => {
-                    movesetInspectIdx = (movesetInspectIdx - 1 + FIGHTERS.length) % FIGHTERS.length;
+                    movesetInspectIdx = (movesetInspectIdx - 1 + rosterLen()) % rosterLen();
                 });
                 drawButton(mx + mw - 64, my + 48, 44, 36, '▶', '#1e293b', f.accent, '#fff', 16, () => {
-                    movesetInspectIdx = (movesetInspectIdx + 1) % FIGHTERS.length;
+                    movesetInspectIdx = (movesetInspectIdx + 1) % rosterLen();
                 });
 
                 // Inspected Fighter Portrait & Name
@@ -19023,6 +20518,8 @@
             }
 
             function renderTitleScreen(t) {
+                settings.bossFight = null;
+                if (_bossOrderDirty) sortBossTail();
                 syncLobbyHtmlInputs(false);
                 btnTrainMenu.style.display = 'none';
 
@@ -19071,8 +20568,8 @@
 
                 // Left & Right Animated Showcase Fighters on Wide Screens
                 if (W > 780) {
-                    const leftIdx = Math.floor(t / 240) % FIGHTERS.length;
-                    const rightIdx = (leftIdx + 5) % FIGHTERS.length;
+                    const leftIdx = Math.floor(t / 240) % rosterLen();
+                    const rightIdx = (leftIdx + 5) % rosterLen();
                     const lf = FIGHTERS[leftIdx];
                     const rf = FIGHTERS[rightIdx];
 
@@ -19229,7 +20726,7 @@
                 ctx.fillStyle = ruleGrad;
                 ctx.fillRect(W * 0.5 - ruleW * 0.5, ruleY, ruleW, 2.5);
 
-                const rosterText = `${FIGHTERS.length} FIGHTERS • ${STAGES.length} ARENAS`;
+                const rosterText = `${rosterLen()} FIGHTERS • ${STAGES.length} ARENAS`;
                 const subText = W < 620 ? 'ULTIMATE EDITION' : `ULTIMATE EDITION • ${rosterText}`;
                 const subSize = fitFontSize(subText, W * 0.94, Math.min(30, Math.max(16, W * 0.026)), '"Black Ops One", sans-serif');
                 ctx.font = `400 ${subSize}px "Black Ops One", sans-serif`;
@@ -19242,15 +20739,15 @@
                 if (W < 620) {
                     ctx.font = `400 ${Math.max(11, subSize - 8)}px "Black Ops One", sans-serif`;
                     ctx.fillStyle = 'rgba(250, 204, 21, 0.82)';
-                    ctx.fillText(`${FIGHTERS.length} FIGHTERS • ${STAGES.length} ARENAS`, W * 0.5, titleY + 40 + subSize * 1.75);
+                    ctx.fillText(`${rosterLen()} FIGHTERS • ${STAGES.length} ARENAS`, W * 0.5, titleY + 40 + subSize * 1.75);
                 }
                 ctx.restore();
 
                 // Mode Buttons
                 const btnW = Math.min(330, W * 0.82);
-                const btnH = 54;
-                const startY = titleY + 76;
-                const gap = 16;
+                const btnH = 48;
+                const startY = titleY + 70;
+                const gap = 12;
 
                 drawButton(
                     W * 0.5 - btnW * 0.5, startY, btnW, btnH,
@@ -19285,7 +20782,18 @@
                 );
 
                 drawButton(
-                    W * 0.5 - btnW * 0.5, startY + (btnH + gap) * 3, btnW, 44,
+                    W * 0.5 - btnW * 0.5, startY + (btnH + gap) * 3, btnW, btnH,
+                    '👹 BOSS ARENA (CO-OP)',
+                    'rgba(124, 58, 237, 0.92)', '#c4b5fd', '#ffffff', 18,
+                    () => {
+                        settings.mode = '1P';
+                        bossSel = 0;
+                        gameState = 'BOSS_SELECT';
+                    }
+                );
+
+                drawButton(
+                    W * 0.5 - btnW * 0.5, startY + (btnH + gap) * 4, btnW, 40,
                     '📖 HOW TO PLAY & FIGHTER MOVES',
                     'rgba(30, 41, 59, 0.92)', '#94a3b8', '#facc15', 15,
                     () => {
@@ -19431,19 +20939,19 @@
                     if (canEdit) {
                         drawButton(cardX + 10, y + 30, 34, 30, '\u25C0', '#1e293b', accent, '#fff', 14, () => {
                             if (isP1) {
-                                settings.p1FighterIdx = (settings.p1FighterIdx - 1 + FIGHTERS.length) % FIGHTERS.length;
+                                settings.p1FighterIdx = (settings.p1FighterIdx - 1 + rosterLen()) % rosterLen();
                                 pushLobbyUpdate({ p1FighterIdx: settings.p1FighterIdx });
                             } else {
-                                settings.p2FighterIdx = (settings.p2FighterIdx - 1 + FIGHTERS.length) % FIGHTERS.length;
+                                settings.p2FighterIdx = (settings.p2FighterIdx - 1 + rosterLen()) % rosterLen();
                                 pushLobbyUpdate({ p2FighterIdx: settings.p2FighterIdx });
                             }
                         });
                         drawButton(cardX + cardW - 44, y + 30, 34, 30, '\u25B6', '#1e293b', accent, '#fff', 14, () => {
                             if (isP1) {
-                                settings.p1FighterIdx = (settings.p1FighterIdx + 1) % FIGHTERS.length;
+                                settings.p1FighterIdx = (settings.p1FighterIdx + 1) % rosterLen();
                                 pushLobbyUpdate({ p1FighterIdx: settings.p1FighterIdx });
                             } else {
-                                settings.p2FighterIdx = (settings.p2FighterIdx + 1) % FIGHTERS.length;
+                                settings.p2FighterIdx = (settings.p2FighterIdx + 1) % rosterLen();
                                 pushLobbyUpdate({ p2FighterIdx: settings.p2FighterIdx });
                             }
                         });
@@ -19692,11 +21200,11 @@
 
                 if (!isOnlineGuest) {
                     drawButton(p1X + 16, cardsTopY + 72, 40, 40, '◀', '#1e293b', '#ef4444', '#fff', 16, () => {
-                        settings.p1FighterIdx = (settings.p1FighterIdx - 1 + FIGHTERS.length) % FIGHTERS.length;
+                        settings.p1FighterIdx = (settings.p1FighterIdx - 1 + rosterLen()) % rosterLen();
                         pushLobbyUpdate({ p1FighterIdx: settings.p1FighterIdx });
                     });
                     drawButton(p1X + slotW - 56, cardsTopY + 72, 40, 40, '▶', '#1e293b', '#ef4444', '#fff', 16, () => {
-                        settings.p1FighterIdx = (settings.p1FighterIdx + 1) % FIGHTERS.length;
+                        settings.p1FighterIdx = (settings.p1FighterIdx + 1) % rosterLen();
                         pushLobbyUpdate({ p1FighterIdx: settings.p1FighterIdx });
                     });
                 }
@@ -19782,11 +21290,11 @@
 
                 if (!isOnlineHost) {
                     drawButton(p2X + 16, cardsTopY + 72, 40, 40, '◀', '#1e293b', '#3b82f6', '#fff', 16, () => {
-                        settings.p2FighterIdx = (settings.p2FighterIdx - 1 + FIGHTERS.length) % FIGHTERS.length;
+                        settings.p2FighterIdx = (settings.p2FighterIdx - 1 + rosterLen()) % rosterLen();
                         pushLobbyUpdate({ p2FighterIdx: settings.p2FighterIdx });
                     });
                     drawButton(p2X + slotW - 56, cardsTopY + 72, 40, 40, '▶', '#1e293b', '#3b82f6', '#fff', 16, () => {
-                        settings.p2FighterIdx = (settings.p2FighterIdx + 1) % FIGHTERS.length;
+                        settings.p2FighterIdx = (settings.p2FighterIdx + 1) % rosterLen();
                         pushLobbyUpdate({ p2FighterIdx: settings.p2FighterIdx });
                     });
                 }
@@ -19993,7 +21501,7 @@
 
                 const narrow = W < 560;
                 const isTraining = settings.mode === 'TRAINING';
-                const nF = FIGHTERS.length;
+                const nF = rosterLen();
                 const f1 = FIGHTERS[settings.p1FighterIdx];
                 const f2 = FIGHTERS[settings.p2FighterIdx];
                 const cpuIsRandom = !isTraining && settings.p2Random;
@@ -20268,16 +21776,16 @@
                         ctx.font = `700 italic ${tagFont}px "Chakra Petch", sans-serif`;
                         ctx.textAlign = 'center';
                         ctx.textBaseline = 'middle';
-                        ctx.fillText(isDummy ? 'DUMMY' : 'CPU', tx + tw - cw * 0.5 - 2, ty + 2 + tagH * 0.52);
+                        ctx.fillText(isDummy ? 'DUMMY' : ((settings.bossFight && settings.bossFight.coop) ? 'P2' : 'CPU'), tx + tw - cw * 0.5 - 2, ty + 2 + tagH * 0.52);
                         ctx.restore();
                     }
-                    if (isP1 && !pickingCPU && tileW > 40) {
+                    if (isP1 && !pickingCPU && tileW > 40 && !csMouse.active) {
                         const bob = Math.sin(t * 0.12) * 3;
                         drawGloveHand(tx + tw * 0.74, ty + th * 0.46 + bob, Math.max(0.28, tw / 150), 'P1', '#d8212f');
                     }
-                    if (isP2 && pickingCPU && tileW > 40) {
+                    if (isP2 && pickingCPU && tileW > 40 && !csMouse.active) {
                         const bob = Math.sin(t * 0.12) * 3;
-                        drawGloveHand(tx + tw * 0.74, ty + th * 0.46 + bob, Math.max(0.28, tw / 150), 'CPU', '#4b4f59');
+                        drawGloveHand(tx + tw * 0.74, ty + th * 0.46 + bob, Math.max(0.28, tw / 150), (settings.bossFight && settings.bossFight.coop) ? 'P2' : 'CPU', '#4b4f59');
                     }
                 };
                 for (let pass = 0; pass < 2; pass++) {
@@ -20287,6 +21795,7 @@
                     const col = idx % cols;
                     const row = Math.floor(idx / cols);
                     clickableRegions.push({
+                        charTile: idx,
                         x: startX + col * (tileW + gap), y: startY + row * (tileH + gap), w: tileW, h: tileH,
                         onClick: () => {
                             let target = idx;
@@ -20563,9 +22072,9 @@
                 ctx.lineJoin = 'round';
                 ctx.strokeStyle = 'rgba(20,22,28,0.85)';
                 if (!narrow) {
-                    ctx.strokeText('CPU', cx1 + 26, H - 12);
+                    ctx.strokeText((settings.bossFight && settings.bossFight.coop) ? 'P2' : 'CPU', cx1 + 26, H - 12);
                     ctx.fillStyle = '#ffffff';
-                    ctx.fillText('CPU', cx1 + 26, H - 12);
+                    ctx.fillText((settings.bossFight && settings.bossFight.coop) ? 'P2' : 'CPU', cx1 + 26, H - 12);
                 }
                 if (pickingCPU) {
                     ctx.textAlign = 'right';
@@ -20629,7 +22138,7 @@
                     clickableRegions.push({ x: x, y: y, w: w, h: h, onClick: fn });
                 };
                 const pillY = panelY + (narrow ? 10 : 20);
-                pill(cx1 + 22, pillY, narrow ? 112 : 150, 24, pickingCPU ? 'CANCEL PICK' : (isTraining ? 'CHANGE DUMMY' : 'CHOOSE CPU'), 'rgba(20,22,28,0.85)', '#ffe14d', () => { pickingCPU = !pickingCPU; });
+                pill(cx1 + 22, pillY, narrow ? 112 : 150, 24, pickingCPU ? 'CANCEL PICK' : (isTraining ? 'CHANGE DUMMY' : ((settings.bossFight && settings.bossFight.coop) ? 'CHOOSE P2' : (settings.bossFight ? 'BOSS: ' + FIGHTERS[settings.bossFight.idx].name : 'CHOOSE CPU'))), 'rgba(20,22,28,0.85)', '#ffe14d', () => { pickingCPU = !pickingCPU; });
                 if (!isTraining) {
                     pill(cx1 + 22 + (narrow ? 118 : 158), pillY, narrow ? 80 : 110, 24, '🎲 RANDOM', 'rgba(20,22,28,0.85)', '#a855f7', () => { settings.p2Random = true; pickingCPU = false; });
                 }
@@ -21068,7 +22577,8 @@
                 mj: 'That was smooth. Hee-hee!',
                 hornet: 'Hallownest\u2019s thread holds.',
                 knight: '\u2026',
-                hknight: 'The vessel stands unbroken.'
+                hknight: 'The vessel stands unbroken.',
+                mahoraga: 'Adapted. The world is cut.'
             };
             let _gameEndSfx = false;
             let _resStart = -1;
@@ -21077,6 +22587,7 @@
 
             function drawMatchEndOverlay() {
                 if (gameEndTimer <= 0 || !winnerFighter) { _gameEndSfx = false; return; }
+                if (victoryCut) return;
                 const total = 150;
                 const e = total - gameEndTimer;
                 if (!_gameEndSfx) { _gameEndSfx = true; sfx.sfxGameEnd(); }
@@ -21614,16 +23125,65 @@
                 }
             }
 
+
+            // Mouse-driven character select: the glove follows the real cursor and picks whatever tile it hovers
+            const csMouse = { x: 0, y: 0, active: false, tile: -1 };
+            canvas.addEventListener('pointermove', (e) => {
+                const rect = canvas.getBoundingClientRect();
+                csMouse.x = e.clientX - rect.left;
+                csMouse.y = e.clientY - rect.top;
+                if (gameState !== 'CHAR_SELECT' || movesetModalOpen) { csMouse.active = false; return; }
+                csMouse.active = true;
+                for (let i = clickableRegions.length - 1; i >= 0; i--) {
+                    const r = clickableRegions[i];
+                    if (r.charTile === undefined) continue;
+                    if (csMouse.x >= r.x && csMouse.x <= r.x + r.w && csMouse.y >= r.y && csMouse.y <= r.y + r.h) {
+                        if (csMouse.tile !== r.charTile) {
+                            csMouse.tile = r.charTile;
+                            if (r.charTile < rosterLen()) {
+                                if (pickingCPU) { settings.p2Random = false; settings.p2FighterIdx = r.charTile; }
+                                else settings.p1FighterIdx = r.charTile;
+                                sfx.sfxMenuMove();
+                            }
+                        }
+                        return;
+                    }
+                }
+                csMouse.tile = -1;
+            });
+            canvas.addEventListener('pointerleave', () => { csMouse.active = false; });
+            function drawCsMouseGlove(t) {
+                if (!csMouse.active || gameState !== 'CHAR_SELECT') return;
+                const sc = 0.62;
+                drawGloveHand(csMouse.x, csMouse.y + 58 * sc, sc, pickingCPU ? ((settings.bossFight && settings.bossFight.coop) ? 'P2' : 'CPU') : 'P1', pickingCPU ? '#4b4f59' : '#d8212f');
+            }
+
             function gameLoop() {
                 frameTick++;
                 clickableRegions = [];
+                canvas.style.cursor = (gameState === 'CHAR_SELECT' && csMouse.active) ? 'none' : '';
 
                 if (gameState === 'TITLE') {
                     renderTitleScreen(frameTick);
                 } else if (gameState === 'LOBBY') {
                     renderLobbyScreen(frameTick);
+                    if (settings.bossFight) {
+                        ctx.save();
+                        ctx.textAlign = 'center';
+                        ctx.font = '700 14px "Chakra Petch", sans-serif';
+                        ctx.fillStyle = '#c4b5fd';
+                        ctx.strokeStyle = 'rgba(5,8,14,0.9)';
+                        ctx.lineWidth = 4;
+                        const bl = 'BOSS CO-OP  \u2022  VS ' + FIGHTERS[settings.bossFight.idx].name + '  (LOCAL OR ONLINE)';
+                        ctx.strokeText(bl, W * 0.5, H - 14);
+                        ctx.fillText(bl, W * 0.5, H - 14);
+                        ctx.restore();
+                    }
                 } else if (gameState === 'CHAR_SELECT') {
                     renderCharSelect(frameTick);
+                    drawCsMouseGlove(frameTick);
+                } else if (gameState === 'BOSS_SELECT') {
+                    renderBossSelect(frameTick);
                 } else if (gameState === 'STAGE_SELECT') {
                     renderStageSelect(frameTick);
                 } else if (gameState === 'BATTLE' || gameState === 'PAUSED') {
@@ -21655,8 +23215,10 @@
                     drawBlueSouls();
                     drawProjectilesAndEffects();
                     drawNeedleTimers();
+                    drawMahoStatus();
 
                     ctx.restore();
+                    drawWorldCuts();
 
                     drawShadowFreeze();
                     drawSpongeBackdrop();
@@ -21730,6 +23292,8 @@
 
                     drawBattleHUD();
                     drawMatchEndOverlay();
+                    drawJumpscare();
+                    drawVictoryCut();
 
                     if (gameState === 'PAUSED') {
                         renderPauseOverlay();
